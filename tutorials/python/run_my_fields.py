@@ -29,6 +29,8 @@ if os.path.exists(os.path.join(_SITE, "fields2cover.py")):
 
 import fields2cover as f2c
 
+from evaluation_metrics import Timer, evaluate_plan, format_metrics
+
 # 颜色取自 f2c.Visualizer 实际输出(00015_route.png): 蓝地块 / 绿作业带
 FIELD_COLOR = (0.40, 0.66, 0.84)   # ~(102,168,214)
 SWATH_COLOR = (0.20, 0.74, 0.11)   # ~(50,189,27)
@@ -109,6 +111,14 @@ def route_swaths(route):
             p0, p1 = sws.at(j).startPoint(), sws.at(j).endPoint()
             out.append(((p0.getX(), p0.getY()), (p1.getX(), p1.getY())))
     return out
+
+
+def route_all_swaths(route):
+    """Route 中所有作业组合并为一个 F2CSwaths, 用于评价指标。"""
+    swaths = f2c.Swaths()
+    for i in range(route.sizeVectorSwaths()):
+        swaths.append(route.getSwaths(i))
+    return swaths
 
 
 def route_xy(route):
@@ -256,8 +266,17 @@ def main():
 
         # 在 UTM 米制坐标系下规划(绝对坐标, 单位: 米)
         cells = u.getCellsAbsPosition()
-        cov_route = f2c.planCovRoute(robot, cells, opt)
-        cov_path = f2c.planCovPath(robot, cells, opt)
+        with Timer() as plan_timer:
+            cov_route = f2c.planCovRoute(robot, cells, opt)
+            cov_path = f2c.planCovPath(robot, cells, opt)
+        planning_time_s = plan_timer.elapsed
+
+        # 评价指标: 参考区 = 扣除地头后的内部作业区(planCovRoute 内部同样使用)
+        mainland = f2c.HG_Const_gen().generateHeadlandArea(
+            cells, robot.getWidth(), opt.hg_swaths)
+        plan_metrics = evaluate_plan(
+            mainland, route_all_swaths(cov_route), cov_path,
+            planning_time_s=planning_time_s)
 
         # 局部坐标参考原点 = 地块质心(其真实 UTM 坐标保留, 可双向换算)
         cx, cy = field_centroid_utm(cells)
@@ -273,6 +292,7 @@ def main():
         print(f"  [{fid}]  {u.area()/10000:.1f}ha  → {out_path}/{fid}_*.png")
         print(f"        局部坐标参考原点(地块质心) UTM(E,N)=({cx:.2f}, {cy:.2f})  "
               f"local = UTM − 原点")
+        print(f"        {format_metrics(plan_metrics)}")
 
     print(f"\n✓ 结果: {out_path.resolve()}/")
 
