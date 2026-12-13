@@ -1,0 +1,16 @@
+Metadata-Version: 2.4
+Name: fields2cover
+Version: 2.0.0
+Summary: Robust and efficient coverage paths for autonomous agricultural vehicles. A modular and extensible Coverage Path Planning library
+Author-email: Wageningen University <gonzalo.miermunoz@wur.nl>
+Project-URL: Homepage, https://github.com/Fields2Cover/Fields2Cover
+Keywords: agtech,fields2cover,coverage path planning,path planning,coverage,agriculture,tractor
+Classifier: License :: OSI Approved :: BSD-3 License
+Classifier: Programming Language :: C++
+Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3
+Requires-Python: >=3.0
+Description-Content-Type: text/x-rst
+Provides-Extra: dev
+Requires-Dist: pip-tools; extra == "dev"
+Requires-Dist: pytest; extra == "dev"

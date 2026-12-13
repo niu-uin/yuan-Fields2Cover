@@ -1,0 +1,7 @@
+MANIFEST.in
+pyproject.toml
+fields2cover.egg-info/PKG-INFO
+fields2cover.egg-info/SOURCES.txt
+fields2cover.egg-info/dependency_links.txt
+fields2cover.egg-info/requires.txt
+fields2cover.egg-info/top_level.txt

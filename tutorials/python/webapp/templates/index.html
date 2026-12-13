@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fields2Cover 地块路径规划工具</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --primary: #2c5f8a;
+    --primary-dark: #1e4a6e;
+    --success: #27ae60;
+    --danger: #e74c3c;
+    --border: #e1e5eb;
+    --text: #2c3e50;
+    --text-sub: #7f8c8d;
+    --radius: 8px;
+    --radius-sm: 6px;
+    --shadow: 0 2px 8px rgba(0,0,0,0.06);
+    --mono: Consolas, Monaco, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    min-width: 900px;
+    font-size: 14px;
+  }
+
+  /* ---------- 顶部标题栏 ---------- */
+  header.topbar {
+    height: 56px;
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    gap: 10px;
+  }
+  header.topbar .logo {
+    width: 30px; height: 30px;
+    border-radius: 6px;
+    background: var(--primary);
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 16px;
+  }
+  header.topbar h1 { font-size: 17px; margin: 0; color: var(--primary); font-weight: 600; }
+  header.topbar .sub { color: var(--text-sub); font-size: 12px; margin-left: 6px; }
+
+  /* ---------- 主体左右分栏 ---------- */
+  main.layout { display: flex; gap: 20px; padding: 20px; height: calc(100vh - 56px); }
+
+  /* ---------- 左侧控制区 ---------- */
+  aside.control { width: 360px; flex-shrink: 0; overflow-y: auto; }
+  .card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 16px 18px;
+    margin-bottom: 20px;
+  }
+  .card > h2 {
+    margin: 0 0 14px 0;
+    font-size: 15px;
+    color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card > h2 .tick { width: 4px; height: 16px; background: var(--primary); border-radius: 2px; }
+
+  /* --- 拖拽上传 --- */
+  .dropzone {
+    border: 2px dashed #cbd5e0;
+    border-radius: var(--radius);
+    padding: 22px 14px;
+    text-align: center;
+    color: var(--text-sub);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+    user-select: none;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--primary); background: #eef4fa; }
+  .dropzone .dz-icon { font-size: 30px; }
+  .dropzone .dz-text { margin-top: 6px; font-size: 13px; }
+  .file-info {
+    margin-top: 10px;
+    padding: 8px 10px;
+    background: #f0f6fb;
+    border: 1px solid #d7e6f2;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    line-height: 1.7;
+    word-break: break-all;
+    display: none;
+  }
+  .file-info.show { display: block; }
+  .file-info .file-name { font-weight: 600; color: var(--primary); }
+  .file-info .file-meta { color: var(--text-sub); }
+  .file-info .warn { color: #c0392b; }
+
+  .or-row { margin: 14px 0 6px; color: var(--text-sub); font-size: 13px; }
+  select.field-select {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    color: var(--text);
+    background: #fff;
+    cursor: pointer;
+    outline: none;
+  }
+  select.field-select:focus { border-color: var(--primary); }
+  select.field-select.empty { color: var(--text-sub); }
+
+  /* --- 参数表单 --- */
+  .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .form-row label { color: var(--text); font-size: 13px; }
+  .form-row input[type="number"] {
+    width: 130px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    color: var(--text);
+    outline: none;
+  }
+  .form-row input[type="number"]:focus { border-color: var(--primary); }
+  .divider { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+  .divider-label { font-size: 13px; color: var(--text-sub); margin: 0 0 10px; }
+
+  /* --- 角度滑块 --- */
+  .angle-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .angle-row .angle-label { font-size: 13px; color: var(--text); white-space: nowrap; }
+  .angle-row input[type="range"] {
+    flex: 1;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+  .angle-row input[type="range"]:disabled { cursor: not-allowed; opacity: .55; }
+  .angle-row .angle-val {
+    min-width: 52px;
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--primary);
+  }
+  .hint { font-size: 12px; color: var(--text-sub); margin-top: 8px; line-height: 1.6; }
+
+  /* --- 双下拉(覆盖顺序 / 转弯类型) --- */
+  .pair-row { display: flex; gap: 12px; margin-bottom: 12px; }
+  .pair-row .field { flex: 1; }
+  .pair-row .field > span { display: block; font-size: 13px; color: var(--text-sub); margin-bottom: 5px; }
+  .pair-row select {
+    width: 100%;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    color: var(--text);
+    background: #fff;
+    outline: none;
+    cursor: pointer;
+  }
+  .pair-row select:focus { border-color: var(--primary); }
+
+  /* --- 复选框 --- */
+  .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 8px; }
+  .check-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text);
+    user-select: none;
+  }
+  .check-item input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px; height: 16px;
+    border: 2px solid #cbd5e0;
+    border-radius: 4px;
+    cursor: pointer;
+    position: relative;
+    flex-shrink: 0;
+    transition: background .15s, border-color .15s;
+  }
+  .check-item input[type="checkbox"]:checked { background: var(--primary); border-color: var(--primary); }
+  .check-item input[type="checkbox"]:checked::after {
+    content: "✓";
+    position: absolute;
+    top: -2px; left: 1px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .check-item input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .45; }
+
+  /* --- 运行按钮 --- */
+  .run-btn {
+    width: 100%;
+    height: 44px;
+    border: none;
+    border-radius: var(--radius);
+    background: var(--primary);
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .run-btn:hover:not(:disabled) { background: var(--primary-dark); }
+  .run-btn:disabled { cursor: not-allowed; opacity: .75; }
+  .spinner {
+    width: 18px; height: 18px;
+    border: 2px solid rgba(255,255,255,.35);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+    display: none;
+  }
+  .run-btn.loading .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- 右侧结果区 ---------- */
+  section.result { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+  .result-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .result-head h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .result-head .badge {
+    color: var(--primary);
+    background: #eef4fa;
+    border: 1px solid #d7e6f2;
+    padding: 2px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .result-head .badge.sub { color: var(--text-sub); background: #f1f3f6; border-color: var(--border); }
+
+  /* --- 坐标系切换(绝对UTM / 局部米制 分开显示) --- */
+  .coord-tabs {
+    display: flex;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .coord-tabs.hidden { display: none; }
+  .coord-tab {
+    border: 1px solid var(--border);
+    background: #f1f3f6;
+    color: #4a5a6a;
+    padding: 7px 16px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 13px;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .coord-tab:hover { border-color: var(--primary); color: var(--primary); }
+  .coord-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+  /* --- 结果图片网格(同一坐标系下全部同时展示) --- */
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .gallery-tile {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .gallery-tile .tile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .gallery-tile .tile-step { font-weight: 600; color: var(--primary); }
+  .gallery-tile .tile-label { color: var(--text-sub); white-space: nowrap; }
+  .gallery-tile .thumb {
+    display: flex; align-items: center; justify-content: center;
+    background: #fafbfc;
+    padding: 6px;
+    cursor: zoom-in;
+    min-height: 160px;
+  }
+  .gallery-tile .thumb img {
+    width: 100%;
+    max-height: 300px;
+    object-fit: contain;
+    display: block;
+    transition: opacity .15s;
+  }
+  .gallery-tile .thumb:hover img { opacity: .88; }
+  .gallery-tile .tile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-sub);
+  }
+  .gallery-tile .tile-foot .stats { font-family: var(--mono); color: var(--primary); }
+  .gallery-tile .tile-dl {
+    width: 26px; height: 26px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(44,95,138,.85);
+    color: #fff;
+    cursor: pointer;
+    font-size: 13px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .gallery-tile .tile-dl:hover { background: var(--primary-dark); }
+
+  .placeholder {
+    color: var(--text-sub);
+    text-align: center;
+    padding: 60px 20px;
+    font-size: 14px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    margin-top: 14px;
+  }
+
+  /* --- 日志 --- */
+  .log-panel {
+    background: #f8f9fa;
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.8;
+    max-height: 220px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    display: none;
+  }
+  .log-panel.show { display: block; }
+  .log-panel .err { color: var(--danger); }
+  .log-panel .ok { color: var(--success); }
+  .collapsible { cursor: pointer; user-select: none; }
+  .collapsible .arrow { transition: transform .15s; display: inline-block; }
+  .log-card.open .collapsible .arrow { transform: rotate(90deg); }
+
+  /* --- 输出目录 --- */
+  .out-dir-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .out-dir-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-sub);
+    background: #f8f9fa;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    word-break: break-all;
+    flex: 1;
+    min-width: 200px;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    padding: 7px 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 13px;
+    transition: background .15s, border-color .15s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--primary); color: var(--primary); }
+
+  /* --- 大图查看器 --- */
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.82);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .lightbox.show { display: flex; }
+  .lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 4px; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
+  .lightbox .lb-close, .lightbox .lb-prev, .lightbox .lb-next {
+    position: absolute;
+    border: none;
+    background: rgba(255,255,255,.12);
+    color: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .lightbox .lb-close { top: 18px; right: 22px; width: 40px; height: 40px; font-size: 20px; }
+  .lightbox .lb-prev, .lightbox .lb-next { top: 50%; transform: translateY(-50%); width: 44px; height: 44px; font-size: 24px; }
+  .lightbox .lb-prev { left: 18px; }
+  .lightbox .lb-next { right: 18px; }
+  .lightbox .lb-close:hover, .lightbox .lb-prev:hover, .lightbox .lb-next:hover { background: rgba(255,255,255,.28); }
+  .lightbox .lb-label {
+    position: absolute;
+    bottom: 20px; left: 50%;
+    transform: translateX(-50%);
+    color: #fff;
+    font-size: 13px;
+    background: rgba(0,0,0,.5);
+    padding: 4px 12px;
+    border-radius: 12px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo">F</div>
+  <h1>Fields2Cover 地块路径规划工具</h1>
+  <span class="sub">分步规划工作台: 地块 → 地头 → (区域分解) → 作业带 → 角度 → Route → Path</span>
+</header>
+
+<main class="layout">
+
+  <!-- ==================== 左侧控制区 ==================== -->
+  <aside class="control">
+
+    <!-- 模块一: 地块文件输入 -->
+    <div class="card">
+      <h2><span class="tick"></span>地块文件</h2>
+      <div class="dropzone" id="dropzone">
+        <div class="dz-icon">📁</div>
+        <div class="dz-text">点击选择或拖拽 CSV 文件到此</div>
+        <input type="file" id="fileInput" accept=".csv" style="display:none">
+      </div>
+      <div class="file-info" id="fileInfo"></div>
+      <div class="or-row">或选择已有地块:</div>
+      <select id="fieldSelect" class="field-select empty">
+        <option value="">-- 选择 --</option>
+      </select>
+    </div>
+
+    <!-- 模块二: 参数设置 -->
+    <div class="card">
+      <h2><span class="tick"></span>规划参数</h2>
+      <div class="form-row">
+        <label for="robotWidth">车宽 (m)</label>
+        <input type="number" id="robotWidth" value="2.0" step="0.1" min="0.5">
+      </div>
+      <div class="form-row">
+        <label for="headland">地头宽度倍数</label>
+        <input type="number" id="headland" value="3" step="1" min="1">
+      </div>
+
+      <hr class="divider">
+      <p class="divider-label">作业带</p>
+      <label class="check-item" style="margin-bottom:12px;">
+        <input type="checkbox" id="cbAutoAngle" checked> 自动搜索最佳角度
+      </label>
+      <div class="angle-row">
+        <span class="angle-label">作业角度 (°)</span>
+        <input type="range" id="angleSlider" min="0" max="180" step="1" value="90" disabled>
+        <span class="angle-val" id="angleVal">自动</span>
+      </div>
+
+      <hr class="divider">
+      <p class="divider-label">路径规划</p>
+      <div class="pair-row">
+        <div class="field">
+          <span>覆盖顺序</span>
+          <select id="routeAlgo">
+            <option value="boustrophedon" selected>牛耕 (Boustrophedon)</option>
+            <option value="spiral">螺旋 (Spiral)</option>
+            <option value="snake">蛇形 (Snake)</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>转弯类型</span>
+          <select id="turnType">
+            <option value="reeds_shepp" selected>Reeds-Shepp</option>
+            <option value="dubins">Dubins</option>
+            <option value="dubins_cc">Dubins-CC</option>
+            <option value="reeds_shepp_hc">Reeds-Shepp-HC</option>
+          </select>
+        </div>
+      </div>
+
+      <hr class="divider">
+      <p class="divider-label">输出步骤</p>
+      <div class="check-grid">
+        <label class="check-item"><input type="checkbox" id="cbStepField" checked> 原始地块</label>
+        <label class="check-item"><input type="checkbox" id="cbStepHeadland" checked> 地头生成</label>
+        <label class="check-item"><input type="checkbox" id="cbStepDecomposition" checked> 区域分解</label>
+        <label class="check-item"><input type="checkbox" id="cbStepSwaths" checked> 作业带</label>
+        <label class="check-item"><input type="checkbox" id="cbStepBestAngle" checked> 最佳角度</label>
+        <label class="check-item"><input type="checkbox" id="cbStepRoute" checked> Route</label>
+        <label class="check-item"><input type="checkbox" id="cbStepPath" checked> Path</label>
+      </div>
+      <div class="hint" id="bestAngleHint" style="display:none;">"最佳角度"步骤需启用"自动搜索最佳角度"。</div>
+
+      <hr class="divider">
+      <p class="divider-label">坐标系</p>
+      <div class="check-grid">
+        <label class="check-item"><input type="checkbox" id="cbUtm" checked> 绝对 UTM</label>
+        <label class="check-item"><input type="checkbox" id="cbLocal" checked> 局部米制</label>
+      </div>
+    </div>
+
+    <!-- 模块三: 运行控制 -->
+    <div class="card">
+      <button class="run-btn" id="startBtn">
+        <span class="spinner"></span><span id="startBtnText">开始规划</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ==================== 右侧结果区 ==================== -->
+  <section class="result">
+
+    <!-- 模块一: 步骤选项卡 + 大图 -->
+    <div class="card">
+      <div class="result-head">
+        <h2><span class="tick"></span>规划结果</h2>
+        <div>
+          <span class="badge" id="resultBadge">未运行</span>
+          <span class="badge sub" id="areaBadge"></span>
+        </div>
+      </div>
+
+      <div class="coord-tabs hidden" id="coordTabs"></div>
+
+      <div class="gallery" id="gallery" style="display:none;"></div>
+
+      <div class="placeholder" id="placeholder">暂无结果,请在左侧上传文件并点击开始规划</div>
+    </div>
+
+    <!-- 模块二: 运行日志(可折叠) -->
+    <div class="card log-card" id="logCard">
+      <h2 class="collapsible" id="logToggle"><span class="arrow">▶</span><span class="tick"></span>运行日志</h2>
+      <div class="log-panel" id="logPanel"></div>
+    </div>
+
+    <!-- 模块三: 输出目录 -->
+    <div class="card">
+      <h2><span class="tick"></span>输出目录</h2>
+      <div class="out-dir-row">
+        <div class="out-dir-path" id="outDirPath">-- 尚未运行 --</div>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button class="btn" id="openFolderBtn">打开输出文件夹</button>
+        <button class="btn" id="downloadAllBtn">全部下载</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ==================== 大图查看器 ==================== -->
+<div class="lightbox" id="lightbox">
+  <button class="lb-close" id="lbClose">✕</button>
+  <button class="lb-prev" id="lbPrev">‹</button>
+  <img id="lbImg" src="" alt="大图预览">
+  <button class="lb-next" id="lbNext">›</button>
+  <div class="lb-label" id="lbLabel"></div>
+</div>
+
+<script>
+"use strict";
+
+/* ------------------------- 状态 ------------------------- */
+const state = {
+  file: null,
+  fieldId: null,
+  steps: [],       // [{id, name, images:[{label,url,filename}]}]
+  flatImages: [],  // 全部图片拍平后的列表
+  coord: "绝对UTM", // 当前展示的坐标系(两者分开显示)
+  lbList: [],      // 大图查看器当前浏览的图片列表
+  lbIndex: 0,      // 大图查看器中的当前图片下标
+  lastData: null,  // 最近一次成功返回(用于统计信息)
+};
+
+/* ------------------------- DOM 引用 ------------------------- */
+const $ = (id) => document.getElementById(id);
+const dropzone = $("dropzone");
+const fileInput = $("fileInput");
+const fileInfo = $("fileInfo");
+const fieldSelect = $("fieldSelect");
+const robotWidth = $("robotWidth");
+const headland = $("headland");
+const cbAutoAngle = $("cbAutoAngle");
+const angleSlider = $("angleSlider");
+const angleVal = $("angleVal");
+const routeAlgo = $("routeAlgo");
+const turnType = $("turnType");
+const cbStepField = $("cbStepField");
+const cbStepHeadland = $("cbStepHeadland");
+const cbStepDecomposition = $("cbStepDecomposition");
+const cbStepSwaths = $("cbStepSwaths");
+const cbStepBestAngle = $("cbStepBestAngle");
+const cbStepRoute = $("cbStepRoute");
+const cbStepPath = $("cbStepPath");
+const bestAngleHint = $("bestAngleHint");
+const cbUtm = $("cbUtm");
+const cbLocal = $("cbLocal");
+const startBtn = $("startBtn");
+const startBtnText = $("startBtnText");
+const coordTabs = $("coordTabs");
+const gallery = $("gallery");
+const placeholder = $("placeholder");
+const resultBadge = $("resultBadge");
+const areaBadge = $("areaBadge");
+const logCard = $("logCard");
+const logPanel = $("logPanel");
+const outDirPath = $("outDirPath");
+const openFolderBtn = $("openFolderBtn");
+const downloadAllBtn = $("downloadAllBtn");
+const lightbox = $("lightbox");
+const lbImg = $("lbImg");
+const lbLabel = $("lbLabel");
+
+/* 各步骤说明 */
+const STEP_INFO = {
+  field: "原始地块: CSV 读入并转为 UTM 后的地块边界多边形。",
+  headland: "地头生成: 扣除车宽×地头倍数 的地头区域, 剩余内部区域用于作业。",
+  decomposition: "区域分解: 复杂地块分解为若干较简单子区域(不同颜色), 橙色虚线为扣除内部转弯通道后的作业区。简单地块不做分解。",
+  swaths: "作业带生成: 在各作业子区域上按角度铺满等宽作业带。",
+  best_angle: "最佳角度搜索: 0°–180° 遍历目标值, 红色竖线为最优角度。",
+  route: "覆盖顺序 Route: 作业带 + 连接段 + 方向箭头。",
+  path: "转弯路径 Path: 含转弯模型的完整可行驶路径。",
+};
+
+/* ------------------------- 页面加载: 填充地块下拉 ------------------------- */
+async function loadFields() {
+  try {
+    const resp = await fetch("/api/fields");
+    const data = await resp.json();
+    (data.fields || []).forEach((f) => {
+      const op = document.createElement("option");
+      op.value = f.id;
+      op.textContent = f.id;
+      fieldSelect.appendChild(op);
+    });
+  } catch (e) {
+    appendLog("❌ 加载地块列表失败: " + e.message, true);
+  }
+}
+
+/* ------------------------- 文件选择 / 拖拽 ------------------------- */
+function setFile(f) {
+  state.file = f;
+  state.fieldId = null;
+  fieldSelect.value = "";
+  fieldSelect.classList.add("empty");
+  fileInfo.classList.add("show");
+  fileInfo.innerHTML = "";
+  const fname = document.createElement("div");
+  fname.className = "file-name";
+  fname.textContent = "📄 " + f.name;
+  fileInfo.appendChild(fname);
+  const meta = document.createElement("div");
+  meta.className = "file-meta";
+  meta.textContent = (f.size / 1024).toFixed(1) + " KB";
+  fileInfo.appendChild(meta);
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || "");
+    const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const header = (lines[0] || "").toLowerCase();
+    const ok = header.includes("lon") && header.includes("lat");
+    const rows = document.createElement("div");
+    rows.className = "file-meta";
+    rows.innerHTML = "边界点: " + Math.max(0, lines.length - 1) + " 行" +
+      (ok ? "" : " <span class='warn'>⚠ 首行缺少 lon/lat 列</span>");
+    fileInfo.appendChild(rows);
+  };
+  reader.readAsText(f);
+}
+
+fileInput.addEventListener("change", () => {
+  if (fileInput.files && fileInput.files[0]) setFile(fileInput.files[0]);
+});
+dropzone.addEventListener("click", () => fileInput.click());
+["dragover", "dragenter"].forEach((ev) => {
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+});
+["dragleave", "drop"].forEach((ev) => {
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("drag"); });
+});
+dropzone.addEventListener("drop", (e) => {
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (files && files.length) setFile(files[0]);
+});
+
+/* ------------------------- 下拉选择地块 ------------------------- */
+fieldSelect.addEventListener("change", () => {
+  const id = fieldSelect.value;
+  fieldSelect.classList.toggle("empty", !id);
+  if (id) {
+    state.fieldId = id;
+    state.file = null;
+    fileInput.value = "";
+    fileInfo.classList.add("show");
+    fileInfo.innerHTML = "<div class='file-name'>✅ 已选择地块: " + id + "</div>";
+  } else {
+    state.fieldId = null;
+  }
+});
+
+/* ------------------------- 自动角度 <-> 滑块/最佳角度步骤 联动 ------------------------- */
+function updateAngleUI() {
+  const auto = cbAutoAngle.checked;
+  angleSlider.disabled = auto;
+  angleVal.textContent = auto ? "自动" : angleSlider.value + "°";
+  cbStepBestAngle.disabled = !auto;
+  bestAngleHint.style.display = auto ? "none" : "block";
+  // 若取消自动, 且最佳角度步骤被勾选但不可用, 提示但不强改(后端自动跳过)
+}
+cbAutoAngle.addEventListener("change", updateAngleUI);
+angleSlider.addEventListener("input", () => {
+  if (!cbAutoAngle.checked) angleVal.textContent = angleSlider.value + "°";
+});
+
+/* ------------------------- 日志 ------------------------- */
+function appendLog(line, isErr) {
+  logPanel.classList.add("show");
+  const div = document.createElement("div");
+  if (isErr) div.className = "err";
+  div.textContent = line;
+  logPanel.appendChild(div);
+  logPanel.scrollTop = logPanel.scrollHeight;
+}
+function clearLog() { logPanel.innerHTML = ""; }
+logCard.querySelector(".collapsible").addEventListener("click", () => {
+  logCard.classList.toggle("open");
+  logPanel.style.display = logCard.classList.contains("open") ? "" : "none";
+});
+
+/* ------------------------- 运行控制 ------------------------- */
+function setLoading(on) {
+  startBtn.disabled = on;
+  startBtn.classList.toggle("loading", on);
+  startBtnText.textContent = on ? "规划中..." : "开始规划";
+}
+
+function showError(msg) {
+  logPanel.classList.add("show");
+  const div = document.createElement("div");
+  div.className = "err";
+  div.textContent = "❌ " + msg;
+  logPanel.appendChild(div);
+  logPanel.scrollTop = logPanel.scrollHeight;
+}
+
+startBtn.addEventListener("click", async () => {
+  if (!state.file && !state.fieldId) {
+    showError("请先选择地块文件");
+    return;
+  }
+  const fd = new FormData();
+  if (state.file) fd.append("file", state.file);
+  else fd.append("field_id", state.fieldId);
+  fd.append("robot_width", robotWidth.value);
+  fd.append("headland_multiplier", headland.value);
+  fd.append("swath_angle_mode", cbAutoAngle.checked ? "auto" : "manual");
+  fd.append("swath_angle", angleSlider.value);
+  fd.append("route_algorithm", routeAlgo.value);
+  fd.append("path_turn_type", turnType.value);
+  // 输出步骤(多个同名字段)
+  const steps = [
+    ["field", cbStepField],
+    ["headland", cbStepHeadland],
+    ["decomposition", cbStepDecomposition],
+    ["swaths", cbStepSwaths],
+    ["best_angle", cbStepBestAngle],
+    ["route", cbStepRoute],
+    ["path", cbStepPath],
+  ];
+  steps.forEach(([id, cb]) => { if (cb.checked) fd.append("output_steps", id); });
+  fd.append("output_utm", cbUtm.checked);
+  fd.append("output_local", cbLocal.checked);
+
+  setLoading(true);
+  clearLog();
+  appendLog("开始规划...");
+  try {
+    const resp = await fetch("/api/plan", { method: "POST", body: fd });
+    const data = await resp.json();
+    if (data.success) {
+      renderResults(data);
+      (data.log || []).forEach((l) => appendLog(l));
+      appendLog("✓ 规划完成");
+    } else {
+      (data.log || []).forEach((l) => appendLog(l, true));
+      showError(data.error || "规划失败");
+    }
+  } catch (e) {
+    showError("请求失败: " + e.message);
+  } finally {
+    setLoading(false);
+  }
+});
+
+/* ------------------------- 结果渲染 ------------------------- */
+function renderResults(data) {
+  state.steps = data.steps || [];
+  state.lastData = data;
+  state.lbIndex = 0;
+  // 所有步骤的图片拍平: 网格里一次全部展示, 大图查看器按这个顺序翻页
+  state.flatImages = [];
+  state.steps.forEach((s) => {
+    (s.images || []).forEach((img) => {
+      state.flatImages.push({
+        url: img.url,
+        filename: img.filename,
+        label: img.label || "",
+        stepId: s.id,
+        stepName: s.name,
+      });
+    });
+  });
+
+  resultBadge.textContent = data.field_id + " · " + data.area_ha.toFixed(2) + " ha";
+  const c = data.centroid_utm || {};
+  const strat = data.strategy || {};
+  const stratTxt = strat.type === "decomposed"
+    ? " · 分解为 " + strat.n_subregions + " 个子区域"
+    : (strat.complex_detected ? " · 复杂地块(回退简单流程)" : " · 简单地块");
+  areaBadge.textContent = "质心 UTM(E,N)=(" + c.e + ", " + c.n + ")" + stratTxt;
+  if (data.output_dir) outDirPath.textContent = data.output_dir;
+
+  const hasImages = state.flatImages.length > 0;
+  placeholder.style.display = hasImages ? "none" : "block";
+  gallery.style.display = hasImages ? "grid" : "none";
+
+  renderCoordTabs();
+  renderGallery();
+}
+
+/* 坐标系切换: 绝对UTM 与 局部米制 分开展示, 不混在一起。
+   非空间图(如"角度曲线")不属于任何坐标系, 始终显示。 */
+const COORD_LABELS = ["绝对UTM", "局部米制"];
+
+function coordImages() {
+  return state.flatImages.filter((img) =>
+    !COORD_LABELS.includes(img.label) || img.label === state.coord);
+}
+
+function renderCoordTabs() {
+  const present = COORD_LABELS.filter((l) =>
+    state.flatImages.some((img) => img.label === l));
+  if (present.length <= 1) {
+    state.coord = present[0] || null;
+    coordTabs.classList.add("hidden");
+    coordTabs.innerHTML = "";
+    return;
+  }
+  if (!present.includes(state.coord)) state.coord = present[0];
+  coordTabs.classList.remove("hidden");
+  coordTabs.innerHTML = "";
+  present.forEach((label) => {
+    const b = document.createElement("button");
+    b.className = "coord-tab" + (label === state.coord ? " active" : "");
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      state.coord = label;
+      renderCoordTabs();
+      renderGallery();
+    });
+    coordTabs.appendChild(b);
+  });
+}
+
+/* 同一坐标系下全部步骤的图片同时铺在一个网格里, 单击任意一张放大 */
+function renderGallery() {
+  const imgs = coordImages();
+  state.lbList = imgs;
+  gallery.innerHTML = "";
+  imgs.forEach((img, idx) => {
+    const tile = document.createElement("div");
+    tile.className = "gallery-tile";
+
+    const head = document.createElement("div");
+    head.className = "tile-head";
+    const stepName = document.createElement("span");
+    stepName.className = "tile-step";
+    stepName.textContent = img.stepName;
+    stepName.title = STEP_INFO[img.stepId] || img.stepName;
+    const label = document.createElement("span");
+    label.className = "tile-label";
+    label.textContent = img.label;
+    head.append(stepName, label);
+
+    const thumb = document.createElement("div");
+    thumb.className = "thumb";
+    const im = document.createElement("img");
+    im.src = img.url + "?t=" + Date.now();
+    im.alt = img.stepName + (img.label ? " · " + img.label : "");
+    im.loading = "lazy";
+    im.addEventListener("click", () => openLightbox(idx));
+    thumb.appendChild(im);
+
+    const foot = document.createElement("div");
+    foot.className = "tile-foot";
+    const st = document.createElement("span");
+    st.className = "stats";
+    st.textContent = statsString(img.stepId);
+    const dl = document.createElement("button");
+    dl.className = "tile-dl";
+    dl.title = "下载这张图片";
+    dl.textContent = "⬇";
+    dl.addEventListener("click", (e) => { e.stopPropagation(); downloadImage(img); });
+    foot.append(st, dl);
+
+    tile.append(head, thumb, foot);
+    gallery.appendChild(tile);
+  });
+}
+
+function statsString(stepId) {
+  const d = state.lastData || {};
+  const st = d.stats || {};
+  let parts = [];
+  if (stepId === "swaths" || stepId === "route" || stepId === "path") {
+    parts.push("作业带 " + st.n_swaths + " 条");
+  }
+  if (stepId === "best_angle" || stepId === "swaths") {
+    parts.push("角度 " + (d.best_angle != null ? d.best_angle.toFixed(0) : "?") + "°");
+  }
+  if (stepId === "decomposition") {
+    const strat = d.strategy || {};
+    parts.push(strat.n_subregions + " 个子区域");
+    if (strat.work_area_ha != null) parts.push("作业区 " + strat.work_area_ha + " ha");
+  }
+  if (stepId === "route") parts.push("Route 长度 " + st.route_length_m + " m");
+  if (stepId === "path") parts.push("Path 长度 " + st.path_length_m + " m");
+  return parts.join(" · ");
+}
+
+/* ------------------------- 下载 ------------------------- */
+function downloadImage(img) {
+  const a = document.createElement("a");
+  a.href = img.url;
+  a.download = img.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+downloadAllBtn.addEventListener("click", () => {
+  const all = state.flatImages;
+  if (!all.length) { showError("暂无结果可下载"); return; }
+  all.forEach((img, i) => setTimeout(() => downloadImage(img), 60 * (i + 1)));
+});
+
+openFolderBtn.addEventListener("click", async () => {
+  try {
+    const resp = await fetch("/api/open-folder", { method: "POST" });
+    const data = await resp.json();
+    if (data.message) appendLog((data.success ? "ℹ " : "⚠ ") + data.message);
+    if (data.path) outDirPath.textContent = data.path;
+  } catch (e) {
+    showError("打开目录失败: " + e.message);
+  }
+});
+
+/* ------------------------- 大图查看器 ------------------------- */
+function openLightbox(idx) {
+  if (!state.lbList.length) return;
+  state.lbIndex = idx;
+  renderLightbox();
+  lightbox.classList.add("show");
+}
+function renderLightbox() {
+  const img = state.lbList[state.lbIndex];
+  if (!img) return;
+  lbImg.src = img.url + "?t=" + Date.now();
+  lbLabel.textContent = (state.lbIndex + 1) + " / " + state.lbList.length +
+    "  ·  " + img.stepName + (img.label ? " · " + img.label : "");
+}
+function closeLightbox() { lightbox.classList.remove("show"); }
+function stepLightbox(d) {
+  const n = state.lbList.length;
+  if (!n) return;
+  state.lbIndex = (state.lbIndex + d + n) % n;
+  renderLightbox();
+}
+$("lbClose").addEventListener("click", closeLightbox);
+$("lbPrev").addEventListener("click", (e) => { e.stopPropagation(); stepLightbox(-1); });
+$("lbNext").addEventListener("click", (e) => { e.stopPropagation(); stepLightbox(1); });
+lightbox.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
+document.addEventListener("keydown", (e) => {
+  if (!lightbox.classList.contains("show")) return;
+  if (e.key === "Escape") closeLightbox();
+  else if (e.key === "ArrowLeft") stepLightbox(-1);
+  else if (e.key === "ArrowRight") stepLightbox(1);
+});
+
+/* ------------------------- 启动 ------------------------- */
+updateAngleUI();
+loadFields();
+</script>
+</body>
+</html>
