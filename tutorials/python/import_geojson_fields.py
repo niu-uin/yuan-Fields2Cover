@@ -7,10 +7,10 @@
     <ID>_<日期>_<设备>_polygon.geojson   WGS84 经纬度多边形(一个文件可含多块地)
     <ID>_<日期>_<设备>_track.geojson     WGS84 轨迹点(properties: time/is_work/speed)
 
-输出(与实验地块数据一致, 网页工具可直接识别):
-    data/实验地块数据/<字段名>/<字段名>bdypt.csv    id,lon,lat,x,y
-    data/实验地块数据/<字段名>/<字段名>holes.json    可选: 内环(洞), 每块地一个字段
-    data/实验地块数据/<字段名>/<字段名>track.csv     可选: 该地块的作业轨迹点
+输出(与实验地块数据一致, 网页工具可直接识别; 按是否有内环自动分类):
+    data/实验地块数据/<有障碍物|无障碍物>/<字段名>/<字段名>bdypt.csv   id,lon,lat,x,y
+    data/实验地块数据/<有障碍物|无障碍物>/<字段名>/<字段名>holes.json   可选: 内环(洞)
+    data/实验地块数据/<有障碍物|无障碍物>/<字段名>/<字段名>track.csv    可选: 作业轨迹点
 
 字段名 = polygon 文件名去掉 _polygon 后加 _p<序号>, 例如:
     SA22024188_2026-03-10_8_p0
@@ -202,11 +202,13 @@ def import_field(polygon_file, dst_dir, with_tracks, dry_run, summary):
     made = []
     for i, p in enumerate(parcels):
         fid = f"{base}_p{i}"
-        fdir = dst_dir / fid
+        category = "有障碍物" if p["holes"] else "无障碍物"
+        fdir = dst_dir / category / fid
         csv_path = fdir / f"{fid}bdypt.csv"
         made.append(fid)
         summary["fields"].append({
             "field": fid,
+            "category": category,
             "area_ha": round(p["area_ha"], 4),
             "points": len(p["outer"]),
             "holes": len(p["holes"]),

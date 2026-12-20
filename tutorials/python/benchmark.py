@@ -15,8 +15,12 @@
 
 用法
 ----
-# 跑一个数据集(默认 data/实验地块数据 下的全部地块)
+# 跑一个数据集(默认 data/实验地块数据 下的全部地块, 递归包含各分类子目录)
 python3 benchmark.py
+
+# 只跑有障碍物 / 无障碍物 分类
+python3 benchmark.py --dataset 实验地块数据/有障碍物
+python3 benchmark.py --dataset 实验地块数据/无障碍物
 
 # 只跑指定地块
 python3 benchmark.py --fields 00015,00038
@@ -126,14 +130,20 @@ def _alarm_handler(signum, frame):
 # 数据集 / 单地块运行
 # ---------------------------------------------------------------------------
 def find_fields(dataset, fields=None):
-    """在 data/<dataset>/<field>/<field>bdypt.csv 中查找地块。"""
+    """在 data/<dataset> 下递归查找 <field>/<field>bdypt.csv 地块。
+
+    同时支持 <dataset>/<field>/... 和 <dataset>/<分类>/<field>/...
+    (如 实验地块数据/无障碍物、实验地块数据/有障碍物) 两种结构。
+    """
     base = DATA_ROOT / dataset
     if not base.exists():
         raise SystemExit(f"数据集不存在: {base}")
     wanted = None if not fields else {f.strip() for f in fields.split(",")}
     out = []
-    for p in sorted(base.glob("*/*bdypt.csv")):
-        fid = p.stem.replace("bdypt", "")
+    for p in sorted(base.rglob("*bdypt.csv")):
+        fid = p.parent.name
+        if p.name != f"{fid}bdypt.csv":
+            continue
         if wanted is None or fid in wanted:
             out.append((fid, p))
     if wanted:

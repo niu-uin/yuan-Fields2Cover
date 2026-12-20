@@ -1,0 +1,20 @@
+{
+  "dataset": "实验地块数据",
+  "fields": [
+    "00015",
+    "00038"
+  ],
+  "robot_width": 2.0,
+  "cov_width": 6.0,
+  "min_radius": 0.5,
+  "max_diff_curv": 0.2,
+  "cruise_vel": 1.0,
+  "turn_vel": 1.0,
+  "hg_swaths": 3,
+  "sg_alg": "brute",
+  "sg_angle_deg": 0.0,
+  "sg_obj": "n_swath_mod",
+  "pp_alg": "dubins",
+  "timestamp": "20261213_195830",
+  "tag": "brute_n_swath_mod_dubins_hg3"
+}

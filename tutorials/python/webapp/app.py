@@ -15,12 +15,17 @@ plot_route / plot_path 等), 不重写规划和绘图逻辑。
 然后在 Windows 浏览器打开 http://localhost:5000
 """
 
+import copy
+import csv
 import re
+import statistics
 import sys
+import threading
 import time
 import json
 import math
 import subprocess
+import uuid
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -51,6 +56,7 @@ from run_my_fields import (
     plot_path,
 )
 from field_analysis import analyze_field, split_headland_plan
+from evaluation_metrics import evaluate_plan, format_metrics
 import fields2cover as f2c
 
 from werkzeug.utils import secure_filename
@@ -86,6 +92,15 @@ app = Flask(__name__)
 def _sanitize_id(name):
     """地块编号 / 输出文件名前缀: 只保留字母数字、下划线、横线、点。"""
     return re.sub(r"[^\w.\-]", "_", name)
+
+
+def _find_field_csv(fid):
+    """按地块编号递归查找 <fid>/<fid>bdypt.csv (兼容 有障碍物/无障碍物 分类)。"""
+    if DATA_DIR.is_dir():
+        for csvp in DATA_DIR.rglob("*bdypt.csv"):
+            if csvp.parent.name == fid and csvp.name == f"{fid}bdypt.csv":
+                return csvp
+    return None
 
 
 def _safe_upload_name(name):
@@ -282,6 +297,9 @@ def plan_field(cfg):
     csv_path = cfg["csv_path"]
     fid = cfg["fid"]
     results_dir = Path(cfg["results_dir"])
+    split_coord_dirs = bool(cfg.get("split_coord_dirs", False))
+    dir_utm = results_dir / "绝对UTM" if split_coord_dirs else results_dir
+    dir_local = results_dir / "局部米制" if split_coord_dirs else results_dir
     robot_width = float(cfg["robot_width"])
     headland_multiplier = int(cfg["headland_multiplier"])
     swath_angle_mode = cfg.get("swath_angle_mode", "auto")
@@ -293,6 +311,7 @@ def plan_field(cfg):
     output_local = bool(cfg.get("output_local", True))
 
     log = []
+    stage_times = {}  # 各规划阶段耗时(s), 用于评价指标中的"计算耗时"
 
     # ---- 1. 读取与坐标转换 ----
     field = csv_to_field(csv_path)
@@ -306,12 +325,15 @@ def plan_field(cfg):
     hg = f2c.HG_Const_gen()
 
     # ---- 2. 地头生成 ----
+    plan_t0 = time.perf_counter()
+    _t0 = time.perf_counter()
     mainland = hg.generateHeadlandArea(cells, robot.getWidth(), headland_multiplier)
     if mainland.size() == 0 or mainland.area() <= 1e-6:
         raise ValueError("地头宽度过大: 扣除地头后内部作业区域为空, "
                          "请减小地头宽度倍数或车宽。")
     hl_swaths = hg.generateHeadlandSwaths(cells, robot.getWidth(), headland_multiplier)
     fast_hl = hl_swaths[int(math.floor(0.5 * headland_multiplier))]
+    stage_times["headland"] = time.perf_counter() - _t0
     log.append(f"地头生成: 原始 {cells.area()/10000:.2f} ha → "
                f"内部作业区 {mainland.area()/10000:.2f} ha "
                f"(地头宽度 = 车宽×{headland_multiplier} = {robot_width*headland_multiplier:.0f} m)")
@@ -322,6 +344,7 @@ def plan_field(cfg):
     bf = f2c.SG_BruteForce()
     mainland_cells = [mainland.getGeometry(i) for i in range(mainland.size())]
     angles_deg = values = None
+    _t0 = time.perf_counter()
     if swath_angle_mode == "auto":
         obj = f2c.OBJ_NSwath()
         angles_deg = list(range(0, 181))
@@ -336,13 +359,16 @@ def plan_field(cfg):
     else:
         best_angle = float(swath_angle)
         log.append(f"作业角度(手动): {best_angle:.0f}°")
+    stage_times["angle_search"] = time.perf_counter() - _t0
 
     # ---- 4. 几何形态分析 + 规划策略选择 ----
     # 简单地块(边界规则、无明显凹陷/狭窄通道): 沿用原有流程, 不做分解。
     # 复杂地块: 中层地头(H/2)分解 -> 子区域各留 H/2 转弯通道 -> 分别生成作业带,
     #           Route 在中层地头走廊中规划(内部共享边界只预留 H, 不重复预留)。
     headland_width = robot_width * headland_multiplier
+    _t0 = time.perf_counter()
     analysis = analyze_field(cells, headland_width)
+    stage_times["analysis"] = time.perf_counter() - _t0
     strategy_type = "simple"
     decomp_info = None
     decomp_fallback = None
@@ -354,6 +380,7 @@ def plan_field(cfg):
                f"内缩 {headland_width/2:.1f} m 后 {analysis['mid_parts']} 块, "
                f"内缩 {headland_width:.1f} m 后 {analysis['main_parts']} 块")
 
+    _t0 = time.perf_counter()
     if analysis["complex"]:
         log.append(f"→ 判定为复杂地块: {'; '.join(analysis['reasons'])}")
         info = split_headland_plan(cells, hg, headland_width,
@@ -387,6 +414,7 @@ def plan_field(cfg):
                        f"内部边界每侧预留 {headland_width/2:.1f} m)")
     else:
         log.append("→ 判定为简单地块, 采用原有流程(不做区域分解)")
+    stage_times["decomposition"] = time.perf_counter() - _t0
 
     work_cells = [work_cells_obj.getGeometry(i) for i in range(work_cells_obj.size())]
 
@@ -395,33 +423,73 @@ def plan_field(cfg):
     sbc = f2c.SwathsByCells()
     swaths = f2c.Swaths()  # 所有子区域的作业带合并, 仅用于出图/统计
     n_swaths = 0
+    _t0 = time.perf_counter()
     for c in work_cells:
         sw = bf.generateSwaths(math.radians(best_angle), robot.getCovWidth(), c)
         n_swaths += sw.size()
         swaths.append(sw)
         sbc.push_back(sorter.genSortedSwaths(sw))
+    stage_times["swaths"] = time.perf_counter() - _t0
     log.append(f"作业带生成: {n_swaths} 条 (角度 {best_angle:.0f}°, "
                f"{len(work_cells)} 个作业子区域)")
 
     # ---- 6. 覆盖顺序 Route ----
     # 简单地块: 中层地头环; 分解地块: 中层地头走廊(连通所有子区域)。
+    _t0 = time.perf_counter()
     route = f2c.RP_RoutePlannerBase().genRoute(route_cells, sbc)
     route_len = route.asLineString().length()
+    stage_times["route"] = time.perf_counter() - _t0
     log.append(f"覆盖顺序 Route: {sorter_name} 排序, 总长度 {route_len:.1f} m")
 
     # ---- 7. 转弯路径 Path ----
     turn, turn_name = _make_turn(path_turn_type)
+    _t0 = time.perf_counter()
     path = f2c.PP_PathPlanning.planPath(robot, route, turn)
     path_len = f2c.OBJ_PathLength().computeCost(path)
+    stage_times["path"] = time.perf_counter() - _t0
     log.append(f"转弯路径 Path: {turn_name}, 总长度 {path_len:.1f} m")
 
+    # ---- 7b. 评价指标 ----
+    planning_time_s = time.perf_counter() - plan_t0
+    plan_metrics = evaluate_plan(work_cells_obj, swaths, path,
+                                 planning_time_s=planning_time_s)
+    log.append(format_metrics(plan_metrics))
+    log.append("   行程拆分: 作业 {:.1f} m / {:.1f} s, 非作业 {:.1f} m / {:.1f} s; "
+               "阶段耗时 地头 {:.2f}s 角度 {:.2f}s 分析 {:.2f}s 分解 {:.2f}s "
+               "作业带 {:.2f}s Route {:.2f}s Path {:.2f}s".format(
+                   plan_metrics["work_length_m"], plan_metrics["work_time_s"],
+                   plan_metrics["nonwork_length_m"], plan_metrics["nonwork_time_s"],
+                   stage_times.get("headland", 0.0),
+                   stage_times.get("angle_search", 0.0),
+                   stage_times.get("analysis", 0.0),
+                   stage_times.get("decomposition", 0.0),
+                   stage_times.get("swaths", 0.0),
+                   stage_times.get("route", 0.0),
+                   stage_times.get("path", 0.0)))
+
     # ---- 8. 按勾选步骤出图 ----
+    if output_steps:
+        results_dir.mkdir(parents=True, exist_ok=True)
+        if split_coord_dirs:
+            dir_utm.mkdir(parents=True, exist_ok=True)
+            dir_local.mkdir(parents=True, exist_ok=True)
+
     steps = []
 
     def _append_step(step_id, imgs):
         if imgs:
+            images = []
+            for label, filename in imgs:
+                relpath = filename
+                if split_coord_dirs and label in ("绝对UTM", "局部米制"):
+                    relpath = f"{label}/{filename}"
+                images.append({
+                    "label": label,
+                    "filename": filename,
+                    "relpath": relpath,
+                })
             steps.append({"id": step_id, "name": STEP_NAMES[step_id],
-                          "images": [{"label": l, "filename": f} for l, f in imgs]})
+                          "images": images})
 
     for step_id in STEP_NAMES:
         if step_id not in output_steps:
@@ -429,21 +497,21 @@ def plan_field(cfg):
         imgs = []
         if step_id == "field":
             if output_utm:
-                plot_field(fid, cells, str(results_dir / f"{fid}_field.png"))
+                plot_field(fid, cells, str(dir_utm / f"{fid}_field.png"))
                 imgs.append(("绝对UTM", f"{fid}_field.png"))
             if output_local:
-                plot_field(fid, cells, str(results_dir / f"{fid}_field_local.png"),
+                plot_field(fid, cells, str(dir_local / f"{fid}_field_local.png"),
                            origin=(cx, cy))
                 imgs.append(("局部米制", f"{fid}_field_local.png"))
         elif step_id == "headland":
             # 分解地块的内层是各子区域的实际作业区(含内部转弯通道)
             if output_utm:
                 plot_headland(fid, cells, work_cells_obj,
-                              str(results_dir / f"{fid}_headland.png"))
+                              str(dir_utm / f"{fid}_headland.png"))
                 imgs.append(("绝对UTM", f"{fid}_headland.png"))
             if output_local:
                 plot_headland(fid, cells, work_cells_obj,
-                              str(results_dir / f"{fid}_headland_local.png"),
+                              str(dir_local / f"{fid}_headland_local.png"),
                               origin=(cx, cy))
                 imgs.append(("局部米制", f"{fid}_headland_local.png"))
         elif step_id == "decomposition":
@@ -451,22 +519,22 @@ def plan_field(cfg):
                 if output_utm:
                     plot_decomposition(fid, cells, decomp_info["decomp_cells"],
                                        work_cells_obj, decomp_info["tol"],
-                                       str(results_dir / f"{fid}_decomposition.png"))
+                                       str(dir_utm / f"{fid}_decomposition.png"))
                     imgs.append(("绝对UTM", f"{fid}_decomposition.png"))
                 if output_local:
                     plot_decomposition(fid, cells, decomp_info["decomp_cells"],
                                        work_cells_obj, decomp_info["tol"],
-                                       str(results_dir / f"{fid}_decomposition_local.png"),
+                                       str(dir_local / f"{fid}_decomposition_local.png"),
                                        origin=(cx, cy))
                     imgs.append(("局部米制", f"{fid}_decomposition_local.png"))
         elif step_id == "swaths":
             if output_utm:
                 plot_swaths(fid, work_cells_obj, swaths, best_angle,
-                            str(results_dir / f"{fid}_swaths.png"))
+                            str(dir_utm / f"{fid}_swaths.png"))
                 imgs.append(("绝对UTM", f"{fid}_swaths.png"))
             if output_local:
                 plot_swaths(fid, work_cells_obj, swaths, best_angle,
-                            str(results_dir / f"{fid}_swaths_local.png"),
+                            str(dir_local / f"{fid}_swaths_local.png"),
                             origin=(cx, cy))
                 imgs.append(("局部米制", f"{fid}_swaths_local.png"))
         elif step_id == "best_angle":
@@ -478,20 +546,20 @@ def plan_field(cfg):
                 imgs.append(("角度曲线", fn))
         elif step_id == "route":
             if output_utm:
-                plot_route(fid, cells, route, str(results_dir / f"{fid}_route.png"))
+                plot_route(fid, cells, route, str(dir_utm / f"{fid}_route.png"))
                 imgs.append(("绝对UTM", f"{fid}_route.png"))
             if output_local:
                 plot_route(fid, cells, route,
-                           str(results_dir / f"{fid}_route_local.png"),
+                           str(dir_local / f"{fid}_route_local.png"),
                            origin=(cx, cy))
                 imgs.append(("局部米制", f"{fid}_route_local.png"))
         elif step_id == "path":
             if output_utm:
-                plot_path(fid, cells, path, str(results_dir / f"{fid}_path.png"))
+                plot_path(fid, cells, path, str(dir_utm / f"{fid}_path.png"))
                 imgs.append(("绝对UTM", f"{fid}_path.png"))
             if output_local:
                 plot_path(fid, cells, path,
-                          str(results_dir / f"{fid}_path_local.png"),
+                          str(dir_local / f"{fid}_path_local.png"),
                           origin=(cx, cy))
                 imgs.append(("局部米制", f"{fid}_path_local.png"))
         _append_step(step_id, imgs)
@@ -519,10 +587,533 @@ def plan_field(cfg):
             "route_length_m": round(route_len, 1),
             "path_length_m": round(path_len, 1),
             "work_area_ha": round(work_cells_obj.area() / 10000.0, 3),
+            # ---- 评价指标 ----
+            "coverage_rate": round(plan_metrics["coverage_rate"], 4),
+            "covered_area_ha": round(plan_metrics["covered_area_m2"] / 10000.0, 3),
+            "overlap_rate": round(plan_metrics["overlap_rate"], 6),
+            "overlap_area_m2": round(plan_metrics["overlap_area_m2"], 1),
+            "nonwork_ratio": round(plan_metrics["nonwork_ratio"], 4),
+            "n_turns": int(plan_metrics["n_turns"]),
+            "work_length_m": round(plan_metrics["work_length_m"], 1),
+            "nonwork_length_m": round(plan_metrics["nonwork_length_m"], 1),
+            "total_time_s": round(plan_metrics["total_time_s"], 1),
+            "time_per_ha_h": round(plan_metrics["time_per_ha_h"], 4),
+            "work_time_per_ha_h": round(plan_metrics["work_time_per_ha_h"], 4),
+            "planning_time_s": round(planning_time_s, 3),
+            "stage_times_s": {k: round(v, 3) for k, v in stage_times.items()},
         },
         "steps": steps,
         "log": log,
     }
+
+
+# ---------------------------------------------------------------------------
+# 批量处理: 后台任务
+# ---------------------------------------------------------------------------
+BATCH_FIELD_TIMEOUT = 600.0  # 单地块超时(秒)
+BATCH_JOBS = {}
+BATCH_LOCK = threading.Lock()
+
+BATCH_CSV_COLUMNS = [
+    "field_id", "category", "success", "error", "area_ha", "work_area_ha",
+    "best_angle", "strategy_type", "n_subregions",
+    "coverage_rate", "overlap_rate", "nonwork_ratio", "path_length_index",
+    "n_swaths", "n_turns", "turns_per_ha",
+    "work_length_m", "nonwork_length_m", "path_length_m", "route_length_m",
+    "time_per_ha_h", "work_time_per_ha_h", "planning_time_s", "wall_time_s",
+]
+
+BATCH_CSV_LABELS = {
+    "field_id": "地块编号",
+    "category": "分类",
+    "success": "是否成功",
+    "error": "错误信息",
+    "area_ha": "地块面积(ha)",
+    "work_area_ha": "作业区面积(ha)",
+    "best_angle": "最佳作业角度(°)",
+    "strategy_type": "规划策略",
+    "n_subregions": "子区域数量",
+    "coverage_rate": "覆盖率(%)",
+    "overlap_rate": "重叠率(占覆盖%)",
+    "nonwork_ratio": "非作业行程占比(%)",
+    "path_length_index": "路径长度指数",
+    "n_swaths": "作业带数量",
+    "n_turns": "转弯次数",
+    "turns_per_ha": "每公顷转弯次数",
+    "work_length_m": "作业长度(m)",
+    "nonwork_length_m": "非作业长度(m)",
+    "path_length_m": "路径总长度(m)",
+    "route_length_m": "路线总长度(m)",
+    "time_per_ha_h": "单位面积时间(h/ha)",
+    "work_time_per_ha_h": "单位面积纯作业时间(h/ha)",
+    "planning_time_s": "规划耗时(s)",
+    "wall_time_s": "实际耗时(s)",
+}
+
+BATCH_SUMMARY_KEYS = [
+    "coverage_rate", "overlap_rate", "nonwork_ratio", "path_length_index",
+    "n_turns", "turns_per_ha", "time_per_ha_h", "planning_time_s",
+]
+
+
+def _parse_plan_params(form):
+    """从表单解析单地块/批量共用的规划参数。"""
+    try:
+        robot_width = max(0.5, float(form.get("robot_width", "2.0")))
+    except (TypeError, ValueError):
+        robot_width = 2.0
+    try:
+        headland = max(1, int(float(form.get("headland_multiplier", "3"))))
+    except (TypeError, ValueError):
+        headland = 3
+    swath_angle_mode = (form.get("swath_angle_mode", "auto") or "auto").lower()
+    if swath_angle_mode not in ("auto", "manual"):
+        swath_angle_mode = "auto"
+    try:
+        swath_angle = max(0.0, min(180.0,
+                                    float(form.get("swath_angle", "0"))))
+    except (TypeError, ValueError):
+        swath_angle = 0.0
+    route_algorithm = (form.get("route_algorithm", "boustrophedon")
+                       or "boustrophedon")
+    path_turn_type = (form.get("path_turn_type", "reeds_shepp")
+                      or "reeds_shepp")
+    output_steps = [s for s in form.getlist("output_steps")
+                    if s in STEP_NAMES]
+
+    def _flag(name):
+        v = form.get(name)
+        if v is None:
+            return True
+        return str(v).strip().lower() in ("true", "1", "yes", "on")
+
+    return {
+        "robot_width": robot_width,
+        "headland_multiplier": headland,
+        "swath_angle_mode": swath_angle_mode,
+        "swath_angle": swath_angle,
+        "route_algorithm": route_algorithm,
+        "path_turn_type": path_turn_type,
+        "output_steps": output_steps,
+        "output_utm": _flag("output_utm"),
+        "output_local": _flag("output_local"),
+    }
+
+
+def _invoke_worker(cfg, timeout=BATCH_FIELD_TIMEOUT):
+    """调用 worker.py 子进程执行单地块规划。
+
+    返回 (result, error, extra_log)。成功时 result 为子进程返回的 dict,
+    error 为 None; 失败时 result 为 None。
+    """
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(WORKER)],
+            input=json.dumps(cfg).encode("utf-8"),
+            capture_output=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"规划超时(超过 {timeout:.0f} 秒)", []
+    except OSError as e:
+        return None, f"无法启动规划子进程: {e}", []
+
+    out = proc.stdout.decode("utf-8", errors="replace").strip()
+    parsed = None
+    if out:
+        try:
+            parsed = json.loads(out)
+        except ValueError:
+            parsed = None
+    if proc.returncode != 0 or not out:
+        # worker.py 捕获 Python 异常后会退出码 1 并输出 {"success": false, ...}
+        if isinstance(parsed, dict) and not parsed.get("success"):
+            return (None, parsed.get("error", "规划失败"),
+                    parsed.get("log", []))
+        crash = proc.stderr.decode("utf-8", errors="replace").strip()
+        extra = [f"Fields2Cover 内部错误(子进程退出码 {proc.returncode})"]
+        if crash:
+            extra.append(crash[-800:])
+        return (None,
+                "规划失败: Fields2Cover 内部崩溃(请减小地头宽度倍数或车宽后重试)",
+                extra)
+    if parsed is None:
+        return None, "规划子进程返回了无法解析的结果", []
+    if not isinstance(parsed, dict) or not parsed.get("success"):
+        err = (parsed.get("error", "规划失败")
+               if isinstance(parsed, dict) else "规划失败")
+        log = parsed.get("log", []) if isinstance(parsed, dict) else []
+        return None, err, log
+    return parsed, None, []
+
+
+def _run_one_batch_field(fid, csv_path, category, params, batch_dir):
+    """后台线程中处理单个地块, 返回统一格式的结果 dict。"""
+    t0 = time.perf_counter()
+    field_dir = Path(batch_dir) / fid
+    cfg = {
+        "csv_path": str(csv_path),
+        "fid": fid,
+        "robot_width": params["robot_width"],
+        "headland_multiplier": params["headland_multiplier"],
+        "swath_angle_mode": params["swath_angle_mode"],
+        "swath_angle": params["swath_angle"],
+        "route_algorithm": params["route_algorithm"],
+        "path_turn_type": params["path_turn_type"],
+        "output_steps": list(params["output_steps"]),
+        "output_utm": params["output_utm"],
+        "output_local": params["output_local"],
+        "results_dir": str(field_dir),
+        "split_coord_dirs": True,
+    }
+    result, err, extra_log = _invoke_worker(cfg)
+    wall = round(time.perf_counter() - t0, 3)
+    if result is None:
+        return {
+            "field_id": fid, "category": category, "success": False,
+            "error": err or "规划失败", "log": extra_log,
+            "area_ha": None, "best_angle": None, "strategy": {},
+            "stats": {}, "steps": [], "wall_time_s": wall,
+        }
+
+    stats = dict(result.get("stats") or {})
+    area_ha = result.get("area_ha")
+    try:
+        area_ha = float(area_ha) if area_ha is not None else None
+    except (TypeError, ValueError):
+        area_ha = None
+    if area_ha and area_ha > 0:
+        stats["turns_per_ha"] = round(stats.get("n_turns", 0) / area_ha, 4)
+        work_ha = stats.get("work_area_ha") or 0.0
+        cov_width = params["robot_width"] * 3
+        path_len = stats.get("path_length_m")
+        if work_ha > 0 and cov_width > 0 and path_len is not None:
+            stats["path_length_index"] = round(
+                float(path_len) / (work_ha * 10000.0 / cov_width), 4)
+    result["category"] = category
+    result["success"] = True
+    result["error"] = ""
+    result["stats"] = stats
+    result["wall_time_s"] = wall
+    return result
+
+
+def _quantile(values, q):
+    if not values:
+        return None
+    s = sorted(values)
+    pos = (len(s) - 1) * q
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo)
+
+
+def _metric_summary(ok_results, key):
+    pairs = []
+    for r in ok_results:
+        st = r.get("stats") or {}
+        v = st.get(key)
+        if v is None:
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            continue
+        try:
+            w = float(r.get("area_ha") or 0.0)
+        except (TypeError, ValueError):
+            w = 0.0
+        pairs.append((v, w))
+    if not pairs:
+        return None
+    vals = [v for v, _ in pairs]
+    wsum = sum(w for _, w in pairs)
+    return {
+        "n": len(vals),
+        "median": round(statistics.median(vals), 6),
+        "mean": round(sum(vals) / len(vals), 6),
+        "min": round(min(vals), 6),
+        "max": round(max(vals), 6),
+        "p05": round(_quantile(vals, 0.05), 6),
+        "p95": round(_quantile(vals, 0.95), 6),
+        "area_weighted": (round(sum(v * w for v, w in pairs) / wsum, 6)
+                          if wsum > 0 else None),
+    }
+
+
+def _batch_summary(results):
+    """计算批量结果汇总(含全部已处理地块与分类小计)。"""
+    total = len(results)
+    ok = [r for r in results if r.get("success")]
+    summary = {
+        "total": total,
+        "success": len(ok),
+        "failed": total - len(ok),
+        "success_rate": round(len(ok) / total, 4) if total else 0.0,
+        "metrics": {k: _metric_summary(ok, k) for k in BATCH_SUMMARY_KEYS},
+        "by_category": {},
+    }
+    cats = {}
+    for r in results:
+        cats.setdefault(r.get("category") or "未分类", []).append(r)
+    for name, items in cats.items():
+        iok = [r for r in items if r.get("success")]
+        summary["by_category"][name] = {
+            "total": len(items),
+            "success": len(iok),
+            "coverage_rate": _metric_summary(iok, "coverage_rate"),
+            "nonwork_ratio": _metric_summary(iok, "nonwork_ratio"),
+            "planning_time_s": _metric_summary(iok, "planning_time_s"),
+        }
+    return summary
+
+
+def _round_or_none(v, ndigits=4):
+    if v is None or v == "":
+        return None
+    try:
+        return round(float(v), ndigits)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pct_or_none(v, ndigits=2):
+    if v is None or v == "":
+        return None
+    try:
+        return round(float(v) * 100.0, ndigits)
+    except (TypeError, ValueError):
+        return None
+
+
+BATCH_OVERALL_METRICS = [
+    ("coverage_rate", "覆盖率(%)", True, 2, "up", "%"),
+    ("overlap_rate", "重叠率(占覆盖%)", True, 4, "down", "%"),
+    ("nonwork_ratio", "非作业行程占比(%)", True, 2, "down", "%"),
+    ("path_length_index", "路径长度指数", False, 4, "down", "-"),
+    ("n_turns", "转弯次数", False, 0, "down", "次"),
+    ("turns_per_ha", "每公顷转弯次数", False, 4, "down", "次/ha"),
+    ("time_per_ha_h", "单位面积时间(h/ha)", False, 4, "down", "h/ha"),
+    ("planning_time_s", "规划耗时(s)", False, 2, "down", "s"),
+]
+
+BATCH_THRESHOLDS = [
+    ("coverage_rate", ">=", 0.99, "覆盖率≥99%"),
+    ("overlap_rate", "<=", 0.01, "重叠率≤1%"),
+    ("nonwork_ratio", "<=", 0.10, "非作业占比≤10%"),
+    ("planning_time_s", "<=", 60.0, "规划耗时≤60s"),
+]
+
+
+def _metric_value(r, key):
+    v = (r.get("stats") or {}).get(key)
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_metric_value(v, is_pct, ndigits):
+    if v is None:
+        return ""
+    val = float(v) * 100.0 if is_pct else float(v)
+    if ndigits == 0:
+        return int(round(val))
+    return round(val, ndigits)
+
+
+def _write_overall_evaluation_csv(path, results):
+    """生成批量处理的总体评价 CSV(总览 + 指标统计 + 分类统计)。"""
+    ok = [r for r in results if r.get("success")]
+    total = len(results)
+    n_ok = len(ok)
+    total_area = sum(float(r.get("area_ha") or 0.0) for r in ok)
+    work_area = sum(float((r.get("stats") or {}).get("work_area_ha") or 0.0)
+                    for r in ok)
+
+    rows = [
+        ["总体评价", ""],
+        ["项目", "数值"],
+        ["地块总数", total],
+        ["成功数量", n_ok],
+        ["失败数量", total - n_ok],
+        ["成功率(%)", round(n_ok / total * 100, 2) if total else 0.0],
+        ["成功地块总面积(ha)", round(total_area, 4)],
+        ["成功地块作业区面积(ha)", round(work_area, 4)],
+    ]
+    for key, op, thr, label in BATCH_THRESHOLDS:
+        passed = 0
+        for r in ok:
+            v = _metric_value(r, key)
+            if v is None:
+                continue
+            if (v >= thr) if op == ">=" else (v <= thr):
+                passed += 1
+        rows.append([f"达标率 {label}",
+                     round(passed / n_ok * 100, 2) if n_ok else 0.0])
+    all_pass = 0
+    for r in ok:
+        good = True
+        for key, op, thr, _ in BATCH_THRESHOLDS:
+            v = _metric_value(r, key)
+            if v is None or (v < thr if op == ">=" else v > thr):
+                good = False
+                break
+        all_pass += int(good)
+    rows.append(["全部指标达标率(%)",
+                 round(all_pass / n_ok * 100, 2) if n_ok else 0.0])
+    rows.append([])
+
+    rows.append(["指标统计"])
+    rows.append(["指标", "样本数", "中位数", "平均值", "面积加权平均",
+                 "P05", "P95", "最差值", "单位"])
+    for key, label, is_pct, ndigits, direction, unit in BATCH_OVERALL_METRICS:
+        st = _metric_summary(ok, key)
+        if not st:
+            continue
+        worst = st["min"] if direction == "up" else st["max"]
+        cv = lambda x: _fmt_metric_value(x, is_pct, ndigits)  # noqa: E731
+        rows.append([
+            label, st["n"], cv(st["median"]), cv(st["mean"]),
+            cv(st["area_weighted"]), cv(st["p05"]), cv(st["p95"]),
+            cv(worst), unit,
+        ])
+    rows.append([])
+
+    rows.append(["分类统计"])
+    rows.append(["分类", "地块数", "成功数", "成功率(%)", "覆盖率中位数(%)",
+                 "非作业占比中位数(%)", "单位面积时间中位数(h/ha)",
+                 "规划耗时中位数(s)"])
+
+    def category_row(name, items):
+        iok = [r for r in items if r.get("success")]
+
+        def med(key, is_pct=False, ndigits=2):
+            st = _metric_summary(iok, key)
+            if not st:
+                return ""
+            return _fmt_metric_value(st["median"], is_pct, ndigits)
+
+        return [
+            name, len(items), len(iok),
+            round(len(iok) / len(items) * 100, 2) if items else 0.0,
+            med("coverage_rate", True),
+            med("nonwork_ratio", True),
+            med("time_per_ha_h", False, 4),
+            med("planning_time_s", False, 2),
+        ]
+
+    rows.append(category_row("全部", results))
+    cats = {}
+    for r in results:
+        cats.setdefault(r.get("category") or "未分类", []).append(r)
+    for name in sorted(cats):
+        rows.append(category_row(name, cats[name]))
+
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows(rows)
+
+
+def _batch_csv_row(res):
+    st = res.get("stats") or {}
+    strat = res.get("strategy") or {}
+    strategy_map = {"simple": "简单流程", "decomposed": "区域分解"}
+    return {
+        "field_id": res.get("field_id", ""),
+        "category": res.get("category", ""),
+        "success": "是" if res.get("success") else "否",
+        "error": res.get("error", "") or "",
+        "area_ha": _round_or_none(res.get("area_ha"), 4),
+        "work_area_ha": _round_or_none(st.get("work_area_ha"), 4),
+        "best_angle": _round_or_none(res.get("best_angle"), 2),
+        "strategy_type": strategy_map.get(strat.get("type", ""),
+                                          strat.get("type", "") or ""),
+        "n_subregions": strat.get("n_subregions", ""),
+        "coverage_rate": _pct_or_none(st.get("coverage_rate"), 2),
+        "overlap_rate": _pct_or_none(st.get("overlap_rate"), 4),
+        "nonwork_ratio": _pct_or_none(st.get("nonwork_ratio"), 2),
+        "path_length_index": _round_or_none(st.get("path_length_index"), 4),
+        "n_swaths": st.get("n_swaths", ""),
+        "n_turns": st.get("n_turns", ""),
+        "turns_per_ha": _round_or_none(st.get("turns_per_ha"), 4),
+        "work_length_m": _round_or_none(st.get("work_length_m"), 1),
+        "nonwork_length_m": _round_or_none(st.get("nonwork_length_m"), 1),
+        "path_length_m": _round_or_none(st.get("path_length_m"), 1),
+        "route_length_m": _round_or_none(st.get("route_length_m"), 1),
+        "time_per_ha_h": _round_or_none(st.get("time_per_ha_h"), 4),
+        "work_time_per_ha_h": _round_or_none(st.get("work_time_per_ha_h"), 4),
+        "planning_time_s": _round_or_none(st.get("planning_time_s"), 3),
+        "wall_time_s": _round_or_none(res.get("wall_time_s"), 3),
+    }
+
+
+def _write_batch_outputs(batch_dir, results, params):
+    """把当前批量结果写入汇总 CSV 与 JSON(每完成一块都更新)。"""
+    batch_dir = Path(batch_dir)
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    rows = [_batch_csv_row(r) for r in results]
+    if rows:
+        csv_path = batch_dir / "batch_summary.csv"
+        with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow([BATCH_CSV_LABELS[k] for k in BATCH_CSV_COLUMNS])
+            for row in rows:
+                writer.writerow([row.get(k, "") for k in BATCH_CSV_COLUMNS])
+    payload = {
+        "params": params,
+        "summary": _batch_summary(results),
+        "results": results,
+    }
+    (batch_dir / "batch_results.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_overall_evaluation_csv(
+        batch_dir / "batch_overall_evaluation.csv", results)
+
+
+def _run_batch_job(job_id, items, params, batch_dir):
+    with BATCH_LOCK:
+        job = BATCH_JOBS.get(job_id)
+    if job is None:
+        return
+    try:
+        for idx, (fid, csv_path, category) in enumerate(items):
+            with BATCH_LOCK:
+                if job.get("cancel_requested"):
+                    job["status"] = "cancelled"
+                    break
+                job["current"] = fid
+                job["current_index"] = idx + 1
+            try:
+                result = _run_one_batch_field(
+                    fid, csv_path, category, params, batch_dir)
+            except Exception as e:  # noqa: BLE001 - 单块失败不中断批量
+                import traceback
+                result = {
+                    "field_id": fid, "category": category, "success": False,
+                    "error": f"{type(e).__name__}: {e}",
+                    "log": [traceback.format_exc()],
+                    "area_ha": None, "best_angle": None, "strategy": {},
+                    "stats": {}, "steps": [], "wall_time_s": 0.0,
+                }
+            with BATCH_LOCK:
+                job["results"].append(result)
+                job["completed"] = len(job["results"])
+            try:
+                _write_batch_outputs(batch_dir, job["results"], params)
+            except Exception:
+                pass
+    finally:
+        with BATCH_LOCK:
+            if job.get("status") == "running":
+                job["status"] = ("cancelled" if job.get("cancel_requested")
+                                 else "done")
+            job["current"] = None
+            job["finished_at"] = time.time()
+        try:
+            _write_batch_outputs(batch_dir, job["results"], params)
+        except Exception:
+            pass
 
 
 @app.route("/")
@@ -532,15 +1123,17 @@ def index():
 
 @app.route("/api/fields")
 def list_fields():
-    """扫描 data/实验地块数据/ 下各子目录, 返回已有地块列表。"""
+    """递归扫描 data/实验地块数据/ , 返回已有地块列表(含分类)。"""
     out = []
     if DATA_DIR.is_dir():
-        for d in sorted(DATA_DIR.iterdir()):
-            if not d.is_dir():
+        for csvp in sorted(DATA_DIR.rglob("*bdypt.csv")):
+            fid = csvp.parent.name
+            if csvp.name != f"{fid}bdypt.csv":
                 continue
-            csvp = d / f"{d.name}bdypt.csv"
-            if csvp.exists():
-                out.append({"id": d.name, "csv_path": str(csvp)})
+            category = (csvp.parent.parent.name
+                        if csvp.parent.parent != DATA_DIR else "")
+            out.append({"id": fid, "category": category,
+                        "csv_path": str(csvp)})
     return jsonify({"fields": out})
 
 
@@ -563,10 +1156,10 @@ def plan():
             if not fid:
                 return jsonify({"success": False,
                                 "error": "请选择上传文件或已有地块"}), 400
-            p = DATA_DIR / fid / f"{fid}bdypt.csv"
-            if not p.exists():
+            p = _find_field_csv(fid)
+            if p is None:
                 return jsonify({"success": False,
-                                "error": f"未找到地块 {fid} 的 CSV: {p}"}), 400
+                                "error": f"未找到地块 {fid} 的 CSV"}), 400
             csv_path = p
             log.append(f"使用已有地块: {fid}  →  {p}")
         fid = _sanitize_id(Path(csv_path).stem.replace("bdypt", ""))
@@ -680,6 +1273,177 @@ def plan():
                         "log": log}), 400
 
 
+@app.route("/api/batch/start", methods=["POST"])
+def batch_start():
+    """启动批量规划任务(后台线程依次处理多个已有地块)。"""
+    try:
+        raw_ids = request.form.getlist("field_ids")
+        if not raw_ids:
+            raw = request.form.get("field_ids", "")
+            raw_ids = [x for x in re.split(r"[,\s]+", raw) if x]
+        field_ids = []
+        seen = set()
+        for raw in raw_ids:
+            fid = _sanitize_id(str(raw).strip())
+            if fid and fid not in seen:
+                seen.add(fid)
+                field_ids.append(fid)
+        if not field_ids:
+            return jsonify({"success": False,
+                            "error": "请至少选择一个地块"}), 400
+
+        items = []
+        missing = []
+        for fid in field_ids:
+            p = _find_field_csv(fid)
+            if p is None:
+                missing.append(fid)
+                continue
+            category = (p.parent.parent.name
+                        if p.parent.parent != DATA_DIR else "")
+            items.append((fid, p, category))
+        if missing:
+            return jsonify({"success": False,
+                            "error": "未找到地块: " + ", ".join(missing)}), 400
+
+        params = _parse_plan_params(request.form)
+        metrics_only = str(request.form.get("metrics_only", "0")).strip().lower() \
+            in ("1", "true", "yes", "on")
+        if metrics_only:
+            params["output_steps"] = []
+        elif not params["output_steps"]:
+            params["output_steps"] = list(STEP_NAMES.keys())
+
+        job_id = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:4]
+        batch_dir = RESULTS_DIR / f"batch_{job_id}"
+        batch_dir.mkdir(parents=True, exist_ok=True)
+
+        job = {
+            "id": job_id,
+            "status": "running",
+            "created_at": time.time(),
+            "finished_at": None,
+            "total": len(items),
+            "completed": 0,
+            "current": None,
+            "current_index": 0,
+            "params": params,
+            "metrics_only": metrics_only,
+            "field_ids": [fid for fid, _, _ in items],
+            "results": [],
+            "cancel_requested": False,
+            "output_dir": str(batch_dir),
+            "output_subdir": batch_dir.name,
+        }
+        with BATCH_LOCK:
+            BATCH_JOBS[job_id] = job
+        thread = threading.Thread(
+            target=_run_batch_job,
+            args=(job_id, items, params, batch_dir),
+            daemon=True)
+        thread.start()
+        return jsonify({
+            "success": True,
+            "job_id": job_id,
+            "total": len(items),
+            "metrics_only": metrics_only,
+            "output_dir": str(batch_dir),
+            "output_subdir": batch_dir.name,
+        })
+    except Exception as e:
+        import traceback
+        return jsonify({
+            "success": False,
+            "error": f"{type(e).__name__}: {e}",
+            "traceback": traceback.format_exc(),
+        }), 500
+
+
+@app.route("/api/batch/status/<job_id>")
+def batch_status(job_id):
+    """查询批量任务进度与结果(轮询接口)。"""
+    with BATCH_LOCK:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"success": False, "error": "任务不存在"}), 404
+        snapshot = {
+            "id": job["id"],
+            "status": job["status"],
+            "total": job["total"],
+            "completed": job["completed"],
+            "current": job["current"],
+            "current_index": job["current_index"],
+            "field_ids": list(job["field_ids"]),
+            "metrics_only": job["metrics_only"],
+            "cancel_requested": job["cancel_requested"],
+            "output_dir": job["output_dir"],
+            "output_subdir": job["output_subdir"],
+            "results": copy.deepcopy(job["results"]),
+        }
+    results = snapshot["results"]
+    for r in results:
+        if r.get("success"):
+            r.pop("log", None)
+        fid = r.get("field_id") or ""
+        for step in r.get("steps", []) or []:
+            for img in step.get("images", []) or []:
+                rel = img.get("relpath") or img["filename"]
+                img["url"] = url_for(
+                    "serve_image",
+                    filename=f"{snapshot['output_subdir']}/{fid}/{rel}")
+    snapshot["summary"] = _batch_summary(results)
+    snapshot["success"] = True
+    return jsonify(snapshot)
+
+
+@app.route("/api/batch/cancel/<job_id>", methods=["POST"])
+def batch_cancel(job_id):
+    """请求停止批量任务(当前地块完成后不再继续)。"""
+    with BATCH_LOCK:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"success": False, "error": "任务不存在"}), 404
+        if job["status"] == "running":
+            job["cancel_requested"] = True
+        status = job["status"]
+    return jsonify({"success": True, "status": status,
+                    "cancel_requested": True})
+
+
+@app.route("/api/batch/download/<job_id>")
+def batch_download(job_id):
+    """下载批量汇总 CSV。"""
+    with BATCH_LOCK:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"success": False, "error": "任务不存在"}), 404
+        batch_dir = Path(job["output_dir"])
+    if not (batch_dir / "batch_summary.csv").exists():
+        return jsonify({"success": False,
+                        "error": "汇总文件尚未生成, 请等待至少一块地处理完成"}), 404
+    return send_from_directory(
+        str(batch_dir), "batch_summary.csv",
+        as_attachment=True,
+        download_name=f"batch_{job_id}_summary.csv")
+
+
+@app.route("/api/batch/download-overall/<job_id>")
+def batch_download_overall(job_id):
+    """下载批量处理总体评价 CSV。"""
+    with BATCH_LOCK:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"success": False, "error": "任务不存在"}), 404
+        batch_dir = Path(job["output_dir"])
+    if not (batch_dir / "batch_overall_evaluation.csv").exists():
+        return jsonify({"success": False,
+                        "error": "总体评价文件尚未生成, 请等待至少一块地处理完成"}), 404
+    return send_from_directory(
+        str(batch_dir), "batch_overall_evaluation.csv",
+        as_attachment=True,
+        download_name=f"batch_{job_id}_overall_evaluation.csv")
+
+
 @app.route("/api/image/<path:filename>")
 def serve_image(filename):
     """从 my_results/ 目录返回指定 PNG。"""
@@ -689,7 +1453,16 @@ def serve_image(filename):
 @app.route("/api/open-folder", methods=["POST"])
 def open_folder():
     """尝试用 Windows 资源管理器打开输出目录(WSL→explorer.exe)。"""
-    path = str(RESULTS_DIR)
+    data = request.get_json(silent=True) or {}
+    sub = str(data.get("subdir") or "").strip()
+    root = RESULTS_DIR.resolve()
+    target = (root / sub).resolve() if sub else root
+    try:
+        target.relative_to(root)
+    except ValueError:
+        return jsonify({"success": False,
+                        "message": "非法目录"}), 400
+    path = str(target)
     try:
         w = subprocess.run(["wslpath", "-w", path],
                            capture_output=True, text=True, timeout=10)

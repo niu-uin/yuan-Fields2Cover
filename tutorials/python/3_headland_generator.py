@@ -11,7 +11,7 @@ import fields2cover as f2c
 # --- 从 CSV 导入你的地块数据 (00137) ---
 csv_path = os.path.join(
     os.path.dirname(os.path.realpath(__file__)),
-    "..", "..", "data", "实验地块数据", "00137", "00137bdypt.csv")
+    "..", "..", "data", "实验地块数据", "无障碍物", "00137", "00137bdypt.csv")
 points = []
 with open(csv_path) as f:
     for row in csv.DictReader(f):

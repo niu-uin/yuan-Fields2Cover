@@ -230,6 +230,12 @@ def plot_path(fid, cells, path, outfile, origin=None):
     plt.close()
 
 
+def find_field_csvs(data_dir):
+    """递归查找 <field>/<field>bdypt.csv (兼容 有障碍物/无障碍物 分类子目录)。"""
+    return [p for p in sorted(data_dir.rglob("*bdypt.csv"))
+            if p.name == f"{p.parent.name}bdypt.csv"]
+
+
 def main():
     data_dir = Path(__file__).parent / ".." / ".." / "data" / "实验地块数据"
     if not data_dir.exists():
@@ -246,11 +252,13 @@ def main():
     if target:
         p = data_dir / target / f"{target}bdypt.csv"
         if p.exists(): csv_files.append(str(p))
+        else:
+            for cand in find_field_csvs(data_dir):
+                if cand.parent.name == target:
+                    csv_files.append(str(cand))
+                    break
     else:
-        for d in sorted(data_dir.iterdir()):
-            if d.is_dir():
-                p = d / f"{d.name}bdypt.csv"
-                if p.exists(): csv_files.append(str(p))
+        csv_files = [str(p) for p in find_field_csvs(data_dir)]
     if not csv_files: print(f"未找到CSV: {data_dir}"); return
 
     for csv_path in csv_files:

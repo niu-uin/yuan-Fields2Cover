@@ -339,6 +339,34 @@
     margin-top: 14px;
   }
 
+  /* --- 评价指标 --- */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .metric {
+    background: #f7f9fb;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+  }
+  .metric .metric-label { font-size: 12px; color: var(--text-sub); }
+  .metric .metric-value {
+    font-family: var(--mono);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--primary-dark);
+    margin-top: 4px;
+  }
+  @media (max-width: 1100px) {
+    .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
   /* --- 日志 --- */
   .log-panel {
     background: #f8f9fa;
@@ -423,6 +451,130 @@
     padding: 4px 12px;
     border-radius: 12px;
   }
+
+  /* ---------- 批量处理 ---------- */
+  .mode-card { padding: 10px 12px; }
+  .mode-tabs { display: flex; gap: 8px; }
+  .mode-tab {
+    flex: 1;
+    border: 1px solid var(--border);
+    background: #f1f3f6;
+    color: #4a5a6a;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 13px;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .mode-tab:hover { border-color: var(--primary); color: var(--primary); }
+  .mode-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .mode-tab:disabled { opacity: .6; cursor: not-allowed; }
+
+  .batch-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .chip {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text-sub);
+    border-radius: 12px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .chip:hover { border-color: var(--primary); color: var(--primary); }
+  .chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .batch-count { margin-left: auto; font-size: 12px; color: var(--primary); font-weight: 600; }
+  .batch-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+  .batch-actions .btn { padding: 4px 10px; font-size: 12px; }
+  .batch-field-list {
+    max-height: 250px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: #fbfcfd;
+  }
+  .batch-field-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid #eef1f5;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .batch-field-item:last-child { border-bottom: none; }
+  .batch-field-item:hover { background: #eef4fa; }
+  .batch-field-item.hidden { display: none; }
+  .batch-field-item input[type="checkbox"] { accent-color: var(--primary); cursor: pointer; }
+  .batch-field-id { font-family: var(--mono); color: var(--text); word-break: break-all; }
+  .cat-tag {
+    margin-left: auto;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    white-space: nowrap;
+    background: #eef4fa;
+    color: var(--primary);
+  }
+  .cat-tag.obstacle { background: #fdf0e6; color: #c0392b; }
+
+  .progress-wrap { margin-top: 14px; }
+  .progress-bar {
+    height: 10px;
+    background: #eaeef3;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary);
+    border-radius: 6px;
+    transition: width .25s ease;
+  }
+  .progress-fill.done { background: var(--success); }
+  .batch-current { margin-top: 7px; font-size: 12px; color: var(--text-sub); font-family: var(--mono); }
+
+  .batch-table-wrap { margin-top: 14px; overflow: auto; max-height: 460px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  table.batch-table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+  table.batch-table th, table.batch-table td { padding: 7px 9px; border-bottom: 1px solid #eef1f5; text-align: left; }
+  table.batch-table thead th {
+    position: sticky; top: 0;
+    background: #f4f7fa;
+    color: var(--text-sub);
+    font-weight: 600;
+    z-index: 1;
+  }
+  table.batch-table tbody tr:hover { background: #f7fbff; }
+  table.batch-table td.num { font-family: var(--mono); }
+  .status-pill { padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .status-pill.ok { background: #e8f7ef; color: var(--success); }
+  .status-pill.fail { background: #fdeadd; color: var(--danger); }
+  .status-pill.run { background: #eef4fa; color: var(--primary); }
+  .row-btn {
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--primary);
+  }
+  .row-btn:hover { border-color: var(--primary); background: #eef4fa; }
+  .btn.danger { color: var(--danger); border-color: #f0c3bd; }
+  .btn.danger:hover { background: #fdeadd; border-color: var(--danger); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .batch-out-dir {
+    margin-top: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-sub);
+    background: #f8f9fa;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    word-break: break-all;
+  }
 </style>
 </head>
 <body>
@@ -438,8 +590,16 @@
   <!-- ==================== 左侧控制区 ==================== -->
   <aside class="control">
 
+    <!-- 模式切换 -->
+    <div class="card mode-card">
+      <div class="mode-tabs">
+        <button class="mode-tab active" id="modeSingleBtn">单地块规划</button>
+        <button class="mode-tab" id="modeBatchBtn">批量处理</button>
+      </div>
+    </div>
+
     <!-- 模块一: 地块文件输入 -->
-    <div class="card">
+    <div class="card" id="singleFieldCard">
       <h2><span class="tick"></span>地块文件</h2>
       <div class="dropzone" id="dropzone">
         <div class="dz-icon">📁</div>
@@ -451,6 +611,25 @@
       <select id="fieldSelect" class="field-select empty">
         <option value="">-- 选择 --</option>
       </select>
+    </div>
+
+    <!-- 批量处理: 地块多选 -->
+    <div class="card" id="batchFieldCard" style="display:none;">
+      <h2><span class="tick"></span>批量选择地块</h2>
+      <div class="batch-toolbar">
+        <button class="chip active" data-cat="">全部</button>
+        <button class="chip" data-cat="无障碍物">无障碍物</button>
+        <button class="chip" data-cat="有障碍物">有障碍物</button>
+        <span class="batch-count" id="batchCountBadge">0 已选</span>
+      </div>
+      <div class="batch-actions">
+        <button class="btn" id="batchSelectAll">全选当前</button>
+        <button class="btn" id="batchSelectNone">清空</button>
+      </div>
+      <div class="batch-field-list" id="batchFieldList">
+        <div class="hint" style="padding:10px;">加载地块列表中...</div>
+      </div>
+      <div class="hint">勾选要批量处理的地块，使用下方相同的规划参数；每块地依次在独立子进程中规划，单块失败不会中断整批任务。</div>
     </div>
 
     <!-- 模块二: 参数设置 -->
@@ -517,6 +696,14 @@
         <label class="check-item"><input type="checkbox" id="cbUtm" checked> 绝对 UTM</label>
         <label class="check-item"><input type="checkbox" id="cbLocal" checked> 局部米制</label>
       </div>
+
+      <div id="batchMetricsOnlyRow" style="display:none;">
+        <hr class="divider">
+        <label class="check-item">
+          <input type="checkbox" id="cbMetricsOnly"> 批量仅计算指标（不生成图片）
+        </label>
+        <div class="hint">勾选后跳过所有出图，只计算评价指标并写入汇总 CSV，速度更快。</div>
+      </div>
     </div>
 
     <!-- 模块三: 运行控制 -->
@@ -531,7 +718,7 @@
   <section class="result">
 
     <!-- 模块一: 步骤选项卡 + 大图 -->
-    <div class="card">
+    <div class="card" id="singleResultCard">
       <div class="result-head">
         <h2><span class="tick"></span>规划结果</h2>
         <div>
@@ -544,7 +731,62 @@
 
       <div class="gallery" id="gallery" style="display:none;"></div>
 
+      <div class="metrics" id="metricsPanel" style="display:none;">
+        <div class="metric"><div class="metric-label">覆盖率(作业区)</div><div class="metric-value" id="mCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">重叠率(占覆盖)</div><div class="metric-value" id="mOverlap">--</div></div>
+        <div class="metric"><div class="metric-label">非作业行程占比</div><div class="metric-value" id="mNonwork">--</div></div>
+        <div class="metric"><div class="metric-label">转弯次数</div><div class="metric-value" id="mTurns">--</div></div>
+        <div class="metric"><div class="metric-label">单位面积作业时间</div><div class="metric-value" id="mTimePerHa">--</div></div>
+        <div class="metric"><div class="metric-label">计算耗时</div><div class="metric-value" id="mComputeTime">--</div></div>
+      </div>
+
       <div class="placeholder" id="placeholder">暂无结果,请在左侧上传文件并点击开始规划</div>
+    </div>
+
+    <!-- 批量处理结果 -->
+    <div class="card" id="batchResultCard" style="display:none;">
+      <div class="result-head">
+        <h2><span class="tick"></span>批量处理结果</h2>
+        <div>
+          <span class="badge" id="batchStatusBadge">未运行</span>
+          <span class="badge sub" id="batchProgressBadge"></span>
+        </div>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="batchProgressFill"></div></div>
+        <div class="batch-current" id="batchCurrent">请选择地块后点击“开始批量规划”</div>
+      </div>
+
+      <div class="metrics" id="batchSummaryMetrics" style="display:none;">
+        <div class="metric"><div class="metric-label">成功率</div><div class="metric-value" id="bmSuccess">--</div></div>
+        <div class="metric"><div class="metric-label">覆盖率中位数</div><div class="metric-value" id="bmCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">重叠率中位数</div><div class="metric-value" id="bmOverlap">--</div></div>
+        <div class="metric"><div class="metric-label">非作业占比中位数</div><div class="metric-value" id="bmNonwork">--</div></div>
+        <div class="metric"><div class="metric-label">单位面积时间中位数</div><div class="metric-value" id="bmTimePerHa">--</div></div>
+        <div class="metric"><div class="metric-label">规划耗时中位数</div><div class="metric-value" id="bmPlanTime">--</div></div>
+      </div>
+
+      <div class="batch-table-wrap" id="batchTableWrap" style="display:none;">
+        <table class="batch-table">
+          <thead>
+            <tr>
+              <th>#</th><th>地块</th><th>分类</th><th>面积(ha)</th><th>状态</th>
+              <th>覆盖率</th><th>重叠率</th><th>非作业占比</th><th>转弯</th>
+              <th>时间(h/ha)</th><th>规划耗时(s)</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="batchTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="batch-out-dir" id="batchOutDir">-- 尚未运行 --</div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
+        <button class="btn" id="batchDownloadCsv" disabled>下载汇总 CSV</button>
+        <button class="btn" id="batchDownloadOverall" disabled>下载总体评价 CSV</button>
+        <button class="btn" id="batchOpenFolder" disabled>打开输出文件夹</button>
+        <button class="btn danger" id="batchStopBtn" style="display:none;">停止批处理</button>
+      </div>
     </div>
 
     <!-- 模块二: 运行日志(可折叠) -->
@@ -554,7 +796,7 @@
     </div>
 
     <!-- 模块三: 输出目录 -->
-    <div class="card">
+    <div class="card" id="outputCard">
       <h2><span class="tick"></span>输出目录</h2>
       <div class="out-dir-row">
         <div class="out-dir-path" id="outDirPath">-- 尚未运行 --</div>
@@ -583,6 +825,13 @@
 const state = {
   file: null,
   fieldId: null,
+  fields: [],
+  mode: "single",     // "single" | "batch"
+  batchJobId: null,
+  batchOutputSubdir: null,
+  batchRunning: false,
+  batchPollTimer: null,
+  batchSeenCount: 0,
   steps: [],       // [{id, name, images:[{label,url,filename}]}]
   flatImages: [],  // 全部图片拍平后的列表
   coord: "绝对UTM", // 当前展示的坐标系(两者分开显示)
@@ -621,6 +870,13 @@ const gallery = $("gallery");
 const placeholder = $("placeholder");
 const resultBadge = $("resultBadge");
 const areaBadge = $("areaBadge");
+const metricsPanel = $("metricsPanel");
+const mCoverage = $("mCoverage");
+const mOverlap = $("mOverlap");
+const mNonwork = $("mNonwork");
+const mTurns = $("mTurns");
+const mTimePerHa = $("mTimePerHa");
+const mComputeTime = $("mComputeTime");
 const logCard = $("logCard");
 const logPanel = $("logPanel");
 const outDirPath = $("outDirPath");
@@ -629,6 +885,38 @@ const downloadAllBtn = $("downloadAllBtn");
 const lightbox = $("lightbox");
 const lbImg = $("lbImg");
 const lbLabel = $("lbLabel");
+// 批量处理相关
+const modeSingleBtn = $("modeSingleBtn");
+const modeBatchBtn = $("modeBatchBtn");
+const singleFieldCard = $("singleFieldCard");
+const batchFieldCard = $("batchFieldCard");
+const batchFieldList = $("batchFieldList");
+const batchCountBadge = $("batchCountBadge");
+const batchSelectAll = $("batchSelectAll");
+const batchSelectNone = $("batchSelectNone");
+const batchMetricsOnlyRow = $("batchMetricsOnlyRow");
+const cbMetricsOnly = $("cbMetricsOnly");
+const singleResultCard = $("singleResultCard");
+const outputCard = $("outputCard");
+const batchResultCard = $("batchResultCard");
+const batchStatusBadge = $("batchStatusBadge");
+const batchProgressBadge = $("batchProgressBadge");
+const batchProgressFill = $("batchProgressFill");
+const batchCurrent = $("batchCurrent");
+const batchSummaryMetrics = $("batchSummaryMetrics");
+const bmSuccess = $("bmSuccess");
+const bmCoverage = $("bmCoverage");
+const bmOverlap = $("bmOverlap");
+const bmNonwork = $("bmNonwork");
+const bmTimePerHa = $("bmTimePerHa");
+const bmPlanTime = $("bmPlanTime");
+const batchTableWrap = $("batchTableWrap");
+const batchTableBody = $("batchTableBody");
+const batchOutDir = $("batchOutDir");
+const batchDownloadCsv = $("batchDownloadCsv");
+const batchDownloadOverall = $("batchDownloadOverall");
+const batchOpenFolder = $("batchOpenFolder");
+const batchStopBtn = $("batchStopBtn");
 
 /* 各步骤说明 */
 const STEP_INFO = {
@@ -646,16 +934,102 @@ async function loadFields() {
   try {
     const resp = await fetch("/api/fields");
     const data = await resp.json();
-    (data.fields || []).forEach((f) => {
+    state.fields = data.fields || [];
+    (state.fields).forEach((f) => {
       const op = document.createElement("option");
       op.value = f.id;
-      op.textContent = f.id;
+      op.textContent = f.category ? f.category + " · " + f.id : f.id;
       fieldSelect.appendChild(op);
     });
+    renderBatchFieldList();
+    updateBatchCount();
   } catch (e) {
     appendLog("❌ 加载地块列表失败: " + e.message, true);
   }
 }
+
+/* ------------------------- 批量地块选择 ------------------------- */
+function renderBatchFieldList() {
+  batchFieldList.innerHTML = "";
+  if (!state.fields.length) {
+    batchFieldList.innerHTML = "<div class='hint' style='padding:10px;'>没有可选地块</div>";
+    return;
+  }
+  state.fields.forEach((f) => {
+    const label = document.createElement("label");
+    label.className = "batch-field-item";
+    label.dataset.category = f.category || "";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = f.id;
+    cb.className = "batch-field-cb";
+    cb.addEventListener("change", updateBatchCount);
+    const idSpan = document.createElement("span");
+    idSpan.className = "batch-field-id";
+    idSpan.textContent = f.id;
+    const tag = document.createElement("span");
+    tag.className = "cat-tag" + (f.category === "有障碍物" ? " obstacle" : "");
+    tag.textContent = f.category || "未分类";
+    label.append(cb, idSpan, tag);
+    batchFieldList.appendChild(label);
+  });
+}
+
+function selectedBatchIds() {
+  return Array.from(document.querySelectorAll(".batch-field-cb:checked"))
+    .map((cb) => cb.value);
+}
+
+function updateBatchCount() {
+  batchCountBadge.textContent = selectedBatchIds().length + " 已选";
+}
+
+document.querySelectorAll(".batch-toolbar .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll(".batch-toolbar .chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    const cat = chip.dataset.cat || "";
+    document.querySelectorAll(".batch-field-item").forEach((item) => {
+      const show = !cat || item.dataset.category === cat;
+      item.classList.toggle("hidden", !show);
+    });
+  });
+});
+
+batchSelectAll.addEventListener("click", () => {
+  document.querySelectorAll(".batch-field-item").forEach((item) => {
+    if (!item.classList.contains("hidden")) {
+      const cb = item.querySelector(".batch-field-cb");
+      if (cb) cb.checked = true;
+    }
+  });
+  updateBatchCount();
+});
+
+batchSelectNone.addEventListener("click", () => {
+  document.querySelectorAll(".batch-field-cb").forEach((cb) => { cb.checked = false; });
+  updateBatchCount();
+});
+
+/* ------------------------- 模式切换: 单地块 / 批量 ------------------------- */
+function setMode(mode) {
+  if (state.batchRunning) return;
+  state.mode = mode;
+  const batch = mode === "batch";
+  modeSingleBtn.classList.toggle("active", !batch);
+  modeBatchBtn.classList.toggle("active", batch);
+  singleFieldCard.style.display = batch ? "none" : "";
+  batchFieldCard.style.display = batch ? "" : "none";
+  batchMetricsOnlyRow.style.display = batch ? "" : "none";
+  singleResultCard.style.display = batch ? "none" : "";
+  outputCard.style.display = batch ? "none" : "";
+  batchResultCard.style.display = batch ? "" : "none";
+  startBtnText.textContent = batch ? "开始批量规划" : "开始规划";
+  updateOutputControls();
+}
+modeSingleBtn.addEventListener("click", () => setMode("single"));
+modeBatchBtn.addEventListener("click", () => setMode("batch"));
+cbMetricsOnly.addEventListener("change", updateOutputControls);
 
 /* ------------------------- 文件选择 / 拖拽 ------------------------- */
 function setFile(f) {
@@ -719,12 +1093,22 @@ fieldSelect.addEventListener("change", () => {
 });
 
 /* ------------------------- 自动角度 <-> 滑块/最佳角度步骤 联动 ------------------------- */
+function updateOutputControls() {
+  const metricsOnly = state.mode === "batch" && cbMetricsOnly.checked;
+  const stepCbs = [cbStepField, cbStepHeadland, cbStepDecomposition, cbStepSwaths,
+                   cbStepBestAngle, cbStepRoute, cbStepPath];
+  stepCbs.forEach((cb) => { cb.disabled = metricsOnly; });
+  cbStepBestAngle.disabled = metricsOnly || !cbAutoAngle.checked;
+  cbUtm.disabled = metricsOnly;
+  cbLocal.disabled = metricsOnly;
+}
+
 function updateAngleUI() {
   const auto = cbAutoAngle.checked;
   angleSlider.disabled = auto;
   angleVal.textContent = auto ? "自动" : angleSlider.value + "°";
-  cbStepBestAngle.disabled = !auto;
   bestAngleHint.style.display = auto ? "none" : "block";
+  updateOutputControls();
   // 若取消自动, 且最佳角度步骤被勾选但不可用, 提示但不强改(后端自动跳过)
 }
 cbAutoAngle.addEventListener("change", updateAngleUI);
@@ -751,7 +1135,9 @@ logCard.querySelector(".collapsible").addEventListener("click", () => {
 function setLoading(on) {
   startBtn.disabled = on;
   startBtn.classList.toggle("loading", on);
-  startBtnText.textContent = on ? "规划中..." : "开始规划";
+  startBtnText.textContent = on
+    ? (state.mode === "batch" ? "批量处理中..." : "规划中...")
+    : (state.mode === "batch" ? "开始批量规划" : "开始规划");
 }
 
 function showError(msg) {
@@ -764,6 +1150,10 @@ function showError(msg) {
 }
 
 startBtn.addEventListener("click", async () => {
+  if (state.mode === "batch") {
+    await startBatch();
+    return;
+  }
   if (!state.file && !state.fieldId) {
     showError("请先选择地块文件");
     return;
@@ -793,6 +1183,7 @@ startBtn.addEventListener("click", async () => {
 
   setLoading(true);
   clearLog();
+  metricsPanel.style.display = "none";
   appendLog("开始规划...");
   try {
     const resp = await fetch("/api/plan", { method: "POST", body: fd });
@@ -809,6 +1200,336 @@ startBtn.addEventListener("click", async () => {
     showError("请求失败: " + e.message);
   } finally {
     setLoading(false);
+  }
+});
+
+/* ------------------------- 批量处理 ------------------------- */
+function batchParamsFormData() {
+  const fd = new FormData();
+  fd.append("robot_width", robotWidth.value);
+  fd.append("headland_multiplier", headland.value);
+  fd.append("swath_angle_mode", cbAutoAngle.checked ? "auto" : "manual");
+  fd.append("swath_angle", angleSlider.value);
+  fd.append("route_algorithm", routeAlgo.value);
+  fd.append("path_turn_type", turnType.value);
+  const steps = [
+    ["field", cbStepField], ["headland", cbStepHeadland],
+    ["decomposition", cbStepDecomposition], ["swaths", cbStepSwaths],
+    ["best_angle", cbStepBestAngle], ["route", cbStepRoute], ["path", cbStepPath],
+  ];
+  steps.forEach(([id, cb]) => { if (cb.checked) fd.append("output_steps", id); });
+  fd.append("output_utm", cbUtm.checked);
+  fd.append("output_local", cbLocal.checked);
+  return fd;
+}
+
+function setBatchRunningUI(running) {
+  modeSingleBtn.disabled = running;
+  modeBatchBtn.disabled = running;
+  batchStopBtn.style.display = running ? "" : "none";
+  batchStopBtn.disabled = false;
+}
+
+function resetBatchPanel(total) {
+  batchStatusBadge.textContent = "运行中";
+  batchStatusBadge.className = "badge";
+  batchProgressBadge.textContent = "0 / " + total;
+  batchProgressFill.style.width = "0%";
+  batchProgressFill.classList.remove("done");
+  batchCurrent.textContent = "准备中...";
+  batchSummaryMetrics.style.display = "none";
+  batchTableWrap.style.display = "none";
+  batchTableBody.innerHTML = "";
+  batchOutDir.textContent = "-- 准备中 --";
+  batchDownloadCsv.disabled = true;
+  batchDownloadOverall.disabled = true;
+  batchOpenFolder.disabled = true;
+}
+
+async function startBatch() {
+  const ids = selectedBatchIds();
+  if (!ids.length) {
+    showError("请至少勾选一个地块");
+    return;
+  }
+  const fd = batchParamsFormData();
+  ids.forEach((id) => fd.append("field_ids", id));
+  fd.append("metrics_only", cbMetricsOnly.checked ? "1" : "0");
+
+  clearLog();
+  appendLog("开始批量处理 " + ids.length + " 块地...");
+  state.batchRunning = true;
+  state.batchSeenCount = 0;
+  state.batchJobId = null;
+  state.batchOutputSubdir = null;
+  resetBatchPanel(ids.length);
+  setBatchRunningUI(true);
+  setLoading(true);
+
+  try {
+    const resp = await fetch("/api/batch/start", { method: "POST", body: fd });
+    const data = await resp.json();
+    if (!data.success) {
+      showError(data.error || "批量任务启动失败");
+      batchStatusBadge.textContent = "启动失败";
+      batchStatusBadge.className = "badge sub";
+      batchCurrent.textContent = data.error || "批量任务启动失败";
+      state.batchRunning = false;
+      setBatchRunningUI(false);
+      setLoading(false);
+      return;
+    }
+    state.batchJobId = data.job_id;
+    state.batchOutputSubdir = data.output_subdir;
+    batchOutDir.textContent = data.output_dir;
+    batchProgressBadge.textContent = "0 / " + data.total;
+    pollBatch();
+  } catch (e) {
+    showError("批量请求失败: " + e.message);
+    batchStatusBadge.textContent = "启动失败";
+    batchStatusBadge.className = "badge sub";
+    batchCurrent.textContent = "批量请求失败: " + e.message;
+    state.batchRunning = false;
+    setBatchRunningUI(false);
+    setLoading(false);
+  }
+}
+
+async function pollBatch() {
+  if (!state.batchJobId) return;
+  try {
+    const resp = await fetch("/api/batch/status/" + encodeURIComponent(state.batchJobId));
+    const data = await resp.json();
+    if (!data.success) throw new Error(data.error || "查询批量状态失败");
+    renderBatchStatus(data);
+    if (data.status === "running") {
+      state.batchPollTimer = setTimeout(pollBatch, 600);
+    } else {
+      state.batchRunning = false;
+      state.batchPollTimer = null;
+      setBatchRunningUI(false);
+      setLoading(false);
+      if (data.status === "done") {
+        appendLog("✓ 批量处理完成: 成功 " + data.summary.success + " / " + data.summary.total +
+          (data.summary.failed ? ("，失败 " + data.summary.failed) : ""));
+      } else if (data.status === "cancelled") {
+        appendLog("⚠ 批处理已停止，共处理 " + data.completed + " / " + data.total);
+      } else {
+        appendLog("❌ 批处理异常结束", true);
+      }
+    }
+  } catch (e) {
+    state.batchRunning = false;
+    state.batchPollTimer = null;
+    setBatchRunningUI(false);
+    setLoading(false);
+    showError("查询批量状态失败: " + e.message);
+  }
+}
+
+function renderBatchStatus(data) {
+  const total = data.total || 0;
+  const completed = data.completed || 0;
+  const results = data.results || [];
+  batchProgressBadge.textContent = completed + " / " + total;
+  const pct = total ? Math.round(completed / total * 100) : 0;
+  batchProgressFill.style.width = pct + "%";
+  batchProgressFill.classList.toggle("done", data.status === "done");
+
+  if (data.status === "running") {
+    batchStatusBadge.textContent = "运行中";
+    batchStatusBadge.className = "badge";
+    batchCurrent.textContent = data.current
+      ? "处理中 (" + Math.min(data.current_index || 0, total) + "/" + total + "): " + data.current
+      : "准备中...";
+  } else if (data.status === "done") {
+    batchStatusBadge.textContent = "已完成";
+    batchStatusBadge.className = "badge";
+    batchCurrent.textContent = "全部完成: 成功 " + data.summary.success + " / " + total +
+      (data.summary.failed ? ("，失败 " + data.summary.failed) : "");
+  } else if (data.status === "cancelled") {
+    batchStatusBadge.textContent = "已停止";
+    batchStatusBadge.className = "badge sub";
+    batchCurrent.textContent = "已停止，共处理 " + completed + " / " + total;
+  } else {
+    batchStatusBadge.textContent = "异常";
+    batchStatusBadge.className = "badge sub";
+  }
+
+  if (data.output_dir) batchOutDir.textContent = data.output_dir;
+  if (completed > 0) {
+    batchDownloadCsv.disabled = false;
+    batchDownloadOverall.disabled = false;
+    batchOpenFolder.disabled = false;
+  }
+  renderBatchSummary(data.summary);
+  renderBatchTable(results);
+
+  if (results.length > state.batchSeenCount) {
+    for (let i = state.batchSeenCount; i < results.length; i++) {
+      const r = results[i];
+      if (r.success) {
+        const st = r.stats || {};
+        const cov = st.coverage_rate != null
+          ? (st.coverage_rate * 100).toFixed(2) + "%" : "--";
+        appendLog("  [" + (i + 1) + "/" + total + "] ✓ " + r.field_id +
+          " · 覆盖率 " + cov +
+          " · 耗时 " + (st.planning_time_s != null ? st.planning_time_s + " s" : "--"));
+      } else {
+        appendLog("  [" + (i + 1) + "/" + total + "] ❌ " + r.field_id +
+          " · " + (r.error || "规划失败"), true);
+      }
+    }
+    state.batchSeenCount = results.length;
+  }
+}
+
+function renderBatchSummary(summary) {
+  if (!summary || !summary.total) {
+    batchSummaryMetrics.style.display = "none";
+    return;
+  }
+  batchSummaryMetrics.style.display = "grid";
+  bmSuccess.textContent = summary.success + "/" + summary.total +
+    " (" + (summary.success_rate * 100).toFixed(1) + "%)";
+  const m = summary.metrics || {};
+  const pct = (x) => (x && x.median != null)
+    ? (x.median * 100).toFixed(2) + "%" : "--";
+  bmCoverage.textContent = pct(m.coverage_rate);
+  bmOverlap.textContent = pct(m.overlap_rate);
+  bmNonwork.textContent = pct(m.nonwork_ratio);
+  bmTimePerHa.textContent = (m.time_per_ha_h && m.time_per_ha_h.median != null)
+    ? m.time_per_ha_h.median.toFixed(3) + " h/ha" : "--";
+  bmPlanTime.textContent = (m.planning_time_s && m.planning_time_s.median != null)
+    ? m.planning_time_s.median.toFixed(2) + " s" : "--";
+}
+
+function collectResultImages(res) {
+  const list = [];
+  (res.steps || []).forEach((s) => {
+    (s.images || []).forEach((img) => {
+      list.push({
+        url: img.url,
+        filename: img.filename,
+        label: img.label || "",
+        stepId: s.id,
+        stepName: s.name,
+      });
+    });
+  });
+  return list;
+}
+
+function renderBatchTable(results) {
+  batchTableBody.innerHTML = "";
+  if (!results.length) {
+    batchTableWrap.style.display = "none";
+    return;
+  }
+  batchTableWrap.style.display = "block";
+  results.forEach((r, idx) => {
+    const tr = document.createElement("tr");
+    const st = r.stats || {};
+    const add = (text, cls) => {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+      return td;
+    };
+    add(String(idx + 1), "num");
+    add(r.field_id, "num");
+    add(r.category || "--");
+    add(r.area_ha != null ? Number(r.area_ha).toFixed(2) : "--", "num");
+
+    if (r.success) {
+      const td = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "status-pill ok";
+      pill.textContent = "成功";
+      td.appendChild(pill);
+      tr.appendChild(td);
+      const pct = (v) => v != null ? (v * 100).toFixed(2) + "%" : "--";
+      add(pct(st.coverage_rate), "num");
+      add(pct(st.overlap_rate), "num");
+      add(pct(st.nonwork_ratio), "num");
+      add(st.n_turns != null ? String(st.n_turns) : "--", "num");
+      add(st.time_per_ha_h != null ? Number(st.time_per_ha_h).toFixed(3) : "--", "num");
+      add(st.planning_time_s != null ? Number(st.planning_time_s).toFixed(2) : "--", "num");
+    } else {
+      const td = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "status-pill fail";
+      pill.textContent = "失败";
+      td.appendChild(pill);
+      td.title = r.error || "规划失败";
+      tr.appendChild(td);
+      for (let k = 0; k < 6; k++) add("--", "num");
+    }
+
+    const imgList = collectResultImages(r);
+    const opTd = document.createElement("td");
+    if (imgList.length) {
+      const btn = document.createElement("button");
+      btn.className = "row-btn";
+      btn.textContent = "查看图 (" + imgList.length + ")";
+      btn.addEventListener("click", () => {
+        state.lbList = imgList;
+        state.lbIndex = 0;
+        renderLightbox();
+        lightbox.classList.add("show");
+      });
+      opTd.appendChild(btn);
+    } else if (!r.success) {
+      opTd.textContent = r.error || "失败";
+      opTd.title = r.error || "";
+      opTd.style.maxWidth = "220px";
+      opTd.style.whiteSpace = "normal";
+      opTd.style.color = "var(--danger)";
+    } else {
+      opTd.textContent = "—";
+    }
+    tr.appendChild(opTd);
+    batchTableBody.appendChild(tr);
+  });
+}
+
+batchDownloadCsv.addEventListener("click", () => {
+  if (!state.batchJobId) return;
+  window.location.href = "/api/batch/download/" + encodeURIComponent(state.batchJobId);
+});
+
+batchDownloadOverall.addEventListener("click", () => {
+  if (!state.batchJobId) return;
+  window.location.href = "/api/batch/download-overall/" + encodeURIComponent(state.batchJobId);
+});
+
+batchOpenFolder.addEventListener("click", async () => {
+  if (!state.batchOutputSubdir) return;
+  try {
+    const resp = await fetch("/api/open-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subdir: state.batchOutputSubdir }),
+    });
+    const data = await resp.json();
+    if (data.message) appendLog((data.success ? "ℹ " : "⚠ ") + data.message);
+  } catch (e) {
+    showError("打开目录失败: " + e.message);
+  }
+});
+
+batchStopBtn.addEventListener("click", async () => {
+  if (!state.batchJobId) return;
+  batchStopBtn.disabled = true;
+  try {
+    const resp = await fetch("/api/batch/cancel/" + encodeURIComponent(state.batchJobId),
+      { method: "POST" });
+    const data = await resp.json();
+    if (data.success) appendLog("⚠ 已请求停止: 当前地块完成后停止");
+    else showError(data.error || "停止失败");
+  } catch (e) {
+    showError("停止失败: " + e.message);
   }
 });
 
@@ -844,8 +1565,24 @@ function renderResults(data) {
   placeholder.style.display = hasImages ? "none" : "block";
   gallery.style.display = hasImages ? "grid" : "none";
 
+  renderMetrics(data.stats || {});
   renderCoordTabs();
   renderGallery();
+}
+
+/* 评价指标面板 */
+function renderMetrics(st) {
+  if (st.coverage_rate == null) {
+    metricsPanel.style.display = "none";
+    return;
+  }
+  metricsPanel.style.display = "grid";
+  mCoverage.textContent = (st.coverage_rate * 100).toFixed(2) + "%";
+  mOverlap.textContent = (st.overlap_rate * 100).toFixed(2) + "%";
+  mNonwork.textContent = (st.nonwork_ratio * 100).toFixed(2) + "%";
+  mTurns.textContent = st.n_turns + " 次";
+  mTimePerHa.textContent = st.time_per_ha_h + " h/ha";
+  mComputeTime.textContent = st.planning_time_s + " s";
 }
 
 /* 坐标系切换: 绝对UTM 与 局部米制 分开展示, 不混在一起。
@@ -944,7 +1681,13 @@ function statsString(stepId) {
     if (strat.work_area_ha != null) parts.push("作业区 " + strat.work_area_ha + " ha");
   }
   if (stepId === "route") parts.push("Route 长度 " + st.route_length_m + " m");
-  if (stepId === "path") parts.push("Path 长度 " + st.path_length_m + " m");
+  if (stepId === "path") {
+    parts.push("Path 长度 " + st.path_length_m + " m");
+    if (st.coverage_rate != null) {
+      parts.push("覆盖率 " + (st.coverage_rate * 100).toFixed(1) + "%");
+    }
+    if (st.n_turns != null) parts.push("转弯 " + st.n_turns + " 次");
+  }
   return parts.join(" · ");
 }
 
