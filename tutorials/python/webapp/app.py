@@ -491,77 +491,95 @@ def plan_field(cfg):
             steps.append({"id": step_id, "name": STEP_NAMES[step_id],
                           "images": images})
 
+    # 每张图的文件名带两位流水号, 使文件按程序实际处理(出图)顺序排列。
+    # 各输出目录(绝对UTM / 局部米制 / 图表根目录)独立从 01 开始编号。
+    seq_by_dir = {"utm": 0, "local": 0, "root": 0}
+
+    def _out_name(step_part, target, is_local=False):
+        seq_by_dir[target] += 1
+        suffix = "_local" if is_local else ""
+        return f"{seq_by_dir[target]:02d}_{fid}_{step_part}{suffix}.png"
+
     for step_id in STEP_NAMES:
         if step_id not in output_steps:
             continue
         imgs = []
         if step_id == "field":
             if output_utm:
-                plot_field(fid, cells, str(dir_utm / f"{fid}_field.png"))
-                imgs.append(("绝对UTM", f"{fid}_field.png"))
+                fn = _out_name("field", "utm")
+                plot_field(fid, cells, str(dir_utm / fn))
+                imgs.append(("绝对UTM", fn))
             if output_local:
-                plot_field(fid, cells, str(dir_local / f"{fid}_field_local.png"),
+                fn = _out_name("field", "local", True)
+                plot_field(fid, cells, str(dir_local / fn),
                            origin=(cx, cy))
-                imgs.append(("局部米制", f"{fid}_field_local.png"))
+                imgs.append(("局部米制", fn))
         elif step_id == "headland":
             # 分解地块的内层是各子区域的实际作业区(含内部转弯通道)
             if output_utm:
-                plot_headland(fid, cells, work_cells_obj,
-                              str(dir_utm / f"{fid}_headland.png"))
-                imgs.append(("绝对UTM", f"{fid}_headland.png"))
+                fn = _out_name("headland", "utm")
+                plot_headland(fid, cells, work_cells_obj, str(dir_utm / fn))
+                imgs.append(("绝对UTM", fn))
             if output_local:
+                fn = _out_name("headland", "local", True)
                 plot_headland(fid, cells, work_cells_obj,
-                              str(dir_local / f"{fid}_headland_local.png"),
+                              str(dir_local / fn),
                               origin=(cx, cy))
-                imgs.append(("局部米制", f"{fid}_headland_local.png"))
+                imgs.append(("局部米制", fn))
         elif step_id == "decomposition":
             if decomp_info is not None:
                 if output_utm:
+                    fn = _out_name("decomposition", "utm")
                     plot_decomposition(fid, cells, decomp_info["decomp_cells"],
                                        work_cells_obj, decomp_info["tol"],
-                                       str(dir_utm / f"{fid}_decomposition.png"))
-                    imgs.append(("绝对UTM", f"{fid}_decomposition.png"))
+                                       str(dir_utm / fn))
+                    imgs.append(("绝对UTM", fn))
                 if output_local:
+                    fn = _out_name("decomposition", "local", True)
                     plot_decomposition(fid, cells, decomp_info["decomp_cells"],
                                        work_cells_obj, decomp_info["tol"],
-                                       str(dir_local / f"{fid}_decomposition_local.png"),
+                                       str(dir_local / fn),
                                        origin=(cx, cy))
-                    imgs.append(("局部米制", f"{fid}_decomposition_local.png"))
+                    imgs.append(("局部米制", fn))
         elif step_id == "swaths":
             if output_utm:
+                fn = _out_name("swaths", "utm")
                 plot_swaths(fid, work_cells_obj, swaths, best_angle,
-                            str(dir_utm / f"{fid}_swaths.png"))
-                imgs.append(("绝对UTM", f"{fid}_swaths.png"))
+                            str(dir_utm / fn))
+                imgs.append(("绝对UTM", fn))
             if output_local:
+                fn = _out_name("swaths", "local", True)
                 plot_swaths(fid, work_cells_obj, swaths, best_angle,
-                            str(dir_local / f"{fid}_swaths_local.png"),
+                            str(dir_local / fn),
                             origin=(cx, cy))
-                imgs.append(("局部米制", f"{fid}_swaths_local.png"))
+                imgs.append(("局部米制", fn))
         elif step_id == "best_angle":
             # 仅自动搜索时输出; 曲线图为非空间图, 只有一张
             if swath_angle_mode == "auto":
-                fn = f"{fid}_best_angle.png"
+                fn = _out_name("best_angle", "root")
                 plot_best_angle(fid, angles_deg, values, best_angle,
                                 str(results_dir / fn))
                 imgs.append(("角度曲线", fn))
         elif step_id == "route":
             if output_utm:
-                plot_route(fid, cells, route, str(dir_utm / f"{fid}_route.png"))
-                imgs.append(("绝对UTM", f"{fid}_route.png"))
+                fn = _out_name("route", "utm")
+                plot_route(fid, cells, route, str(dir_utm / fn))
+                imgs.append(("绝对UTM", fn))
             if output_local:
-                plot_route(fid, cells, route,
-                           str(dir_local / f"{fid}_route_local.png"),
+                fn = _out_name("route", "local", True)
+                plot_route(fid, cells, route, str(dir_local / fn),
                            origin=(cx, cy))
-                imgs.append(("局部米制", f"{fid}_route_local.png"))
+                imgs.append(("局部米制", fn))
         elif step_id == "path":
             if output_utm:
-                plot_path(fid, cells, path, str(dir_utm / f"{fid}_path.png"))
-                imgs.append(("绝对UTM", f"{fid}_path.png"))
+                fn = _out_name("path", "utm")
+                plot_path(fid, cells, path, str(dir_utm / fn))
+                imgs.append(("绝对UTM", fn))
             if output_local:
-                plot_path(fid, cells, path,
-                          str(dir_local / f"{fid}_path_local.png"),
+                fn = _out_name("path", "local", True)
+                plot_path(fid, cells, path, str(dir_local / fn),
                           origin=(cx, cy))
-                imgs.append(("局部米制", f"{fid}_path_local.png"))
+                imgs.append(("局部米制", fn))
         _append_step(step_id, imgs)
 
     return {
