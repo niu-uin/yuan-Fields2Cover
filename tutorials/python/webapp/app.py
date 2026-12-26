@@ -454,6 +454,8 @@ def plan_field(cfg):
     # ---- 7b. 评价指标 ----
     planning_time_s = time.perf_counter() - plan_t0
     plan_metrics = evaluate_plan(work_cells_obj, swaths, path,
+                                 field_all=cells,
+                                 cov_width=robot.getCovWidth(),
                                  planning_time_s=planning_time_s)
     log.append(format_metrics(plan_metrics))
     log.append("   行程拆分: 作业 {:.1f} m / {:.1f} s, 非作业 {:.1f} m / {:.1f} s; "

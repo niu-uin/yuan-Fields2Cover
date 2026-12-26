@@ -218,6 +218,7 @@ def run_one(fid, csv_path, dataset, robot, opt, pp_alg, timeout):
             raise RuntimeError("规划路径为空")
         metrics = evaluate_plan(
             mainland, swaths, path,
+            field_all=cells, cov_width=robot.getCovWidth(),
             planning_time_s=plan_timer.elapsed)
 
         area_ha = desc["area_ha"]
