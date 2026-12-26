@@ -3,10 +3,13 @@
 """
 算法级基准评测 (benchmark)
 ==========================
+本脚本是数据集级批量评测的唯一命令行入口(webapp 是交互式单地块/批量可视化
+工具, run_my_fields.py 仅作为共享函数模块被复用)。
+
 解决的问题: 单地块指标只能回答"这块地规划得好不好", 无法回答
 "这个算法整体好不好"。本脚本:
 
-1. 在一批地块上批量运行 planCovRoute + planCovPath;
+1. 在一批地块上批量运行覆盖规划(route 规划一次, 再基于该 route 规划 path);
 2. 每个地块记录一行: 几何形态描述 + 单地块评价指标 + 是否成功 + 规划耗时;
 3. 汇总为算法级统计: 成功率、分布(中位数/P05/P95)、面积加权均值、
    按复杂度/面积分层的中位数、达标率、最差地块;
@@ -105,6 +108,12 @@ PP_ALGS = {
     "reeds_shepp": f2c.PPAlg_REEDS_SHEPP,
     "reeds_shepp_hc": f2c.PPAlg_REEDS_SHEPP_HC,
 }
+PP_TURNS = {
+    "dubins": f2c.PP_DubinsCurves,
+    "dubins_cc": f2c.PP_DubinsCurvesCC,
+    "reeds_shepp": f2c.PP_ReedsSheppCurves,
+    "reeds_shepp_hc": f2c.PP_ReedsSheppCurvesHC,
+}
 
 OUT_COLUMNS = [
     "fid", "dataset", "area_ha", "complex", "fill_ratio", "holes",
@@ -155,8 +164,11 @@ def find_fields(dataset, fields=None):
 
 
 def build_robot(args):
-    robot = f2c.Robot(args.robot_width, args.cov_width,
-                      args.min_radius, args.max_diff_curv)
+    # Robot 构造函数第 3 个参数是最大曲率(1/m), 不是最小转弯半径;
+    # 必须用 setMinTurningRadius 设置半径, 否则 0.5 会被当成曲率(半径 2 m)。
+    robot = f2c.Robot(args.robot_width, args.cov_width)
+    robot.setMinTurningRadius(args.min_radius)
+    robot.setMaxDiffCurv(args.max_diff_curv)
     robot.setCruiseVel(args.cruise_vel)
     robot.setTurnVel(args.turn_vel)
     return robot
@@ -172,7 +184,7 @@ def build_options(args):
     return opt
 
 
-def run_one(fid, csv_path, dataset, robot, opt, timeout):
+def run_one(fid, csv_path, dataset, robot, opt, pp_alg, timeout):
     """运行一个地块, 返回一行结果 dict; 异常/超时记为失败而不中断基准。"""
     row = {k: None for k in OUT_COLUMNS}
     row.update(fid=fid, dataset=dataset, success=0, error="", complex=0)
@@ -187,9 +199,13 @@ def run_one(fid, csv_path, dataset, robot, opt, timeout):
         headland_width = robot.getWidth() * opt.hg_swaths
 
         desc = analyze_field(cells, headland_width)
+        # 只规划一次 route, 再基于该 route 规划 path。
+        # (planCovPath 内部会重新调用 planCovRoute, 与前面的 planCovRoute
+        #  叠加会把 route 规划重复算一遍)
         with Timer() as plan_timer:
             route = f2c.planCovRoute(robot, cells, opt)
-            path = f2c.planCovPath(robot, cells, opt)
+            path = f2c.PP_PathPlanning.planPath(
+                robot, route, PP_TURNS[pp_alg]())
 
         mainland = f2c.HG_Const_gen().generateHeadlandArea(
             cells, robot.getWidth(), opt.hg_swaths)
@@ -399,12 +415,18 @@ def sign_test_p(wins, losses):
 def compare_runs(path_a, path_b, label_a="A", label_b="B"):
     def load(path):
         with open(path, newline="", encoding="utf-8") as f:
-            return {r["fid"]: r for r in csv.DictReader(f)}
+            out = {}
+            for r in csv.DictReader(f):
+                # 不同数据集可能存在同名地块(如 00012 同时出现在第2批数据
+                # 和实验地块数据), 必须用 dataset/fid 作为配对 key。
+                ds = (r.get("dataset") or "").strip()
+                out[f"{ds}/{r['fid']}" if ds else r["fid"]] = r
+            return out
 
     a, b = load(path_a), load(path_b)
     common = sorted(set(a) & set(b))
-    pairs = [(fid, a[fid], b[fid]) for fid in common
-             if int(a[fid]["success"]) == 1 and int(b[fid]["success"]) == 1]
+    pairs = [(key, a[key], b[key]) for key in common
+             if int(a[key]["success"]) == 1 and int(b[key]["success"]) == 1]
     if not pairs:
         print("两次结果没有共同成功的地块, 无法配对比较。")
         return
@@ -533,7 +555,8 @@ def main():
     rows = []
     for i, (fid, path) in enumerate(fields, 1):
         t0 = time.perf_counter()
-        row = run_one(fid, path, args.dataset, robot, opt, args.timeout)
+        row = run_one(fid, path, args.dataset, robot, opt, args.pp_alg,
+                      args.timeout)
         elapsed = time.perf_counter() - t0
         rows.append(row)
         state = "OK " if int(row["success"]) else "FAIL"

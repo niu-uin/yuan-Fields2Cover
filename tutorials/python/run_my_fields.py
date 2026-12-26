@@ -4,7 +4,10 @@
 #                     Author: Gonzalo Mier
 #                        BSD-3 License
 #=============================================================================
-# 说明: 本环境(matplot++ 无头渲染)画不了上万点的大路径,
+# 说明: 本模块是共享函数库(csv_to_field / route_all_swaths / 绘图函数),
+#       被 benchmark.py 与 webapp/app.py 复用; 数据集级批处理命令行入口见
+#       benchmark.py。
+#       本环境(matplot++ 无头渲染)画不了上万点的大路径,
 #       所以这里用 matplotlib 复刻 f2c.Visualizer 的样式(蓝地块+绿作业带+箭头)。
 #       输入的 WGS84 lon/lat 经 f2c.Transform.transformToUTM 转成 UTM 投影
 #       (Fields2Cover 当前的方式, 核心计算/规划/数据结构全部不变)。
@@ -28,8 +31,6 @@ if os.path.exists(os.path.join(_SITE, "fields2cover.py")):
     sys.path.insert(0, _SITE)
 
 import fields2cover as f2c
-
-from evaluation_metrics import Timer, evaluate_plan, format_metrics
 
 # 颜色取自 f2c.Visualizer 实际输出(00015_route.png): 蓝地块 / 绿作业带
 FIELD_COLOR = (0.40, 0.66, 0.84)   # ~(102,168,214)
@@ -228,82 +229,3 @@ def plot_path(fid, cells, path, outfile, origin=None):
     plt.title(f"{fid} path ({tag})")
     plt.savefig(outfile, dpi=110)
     plt.close()
-
-
-def find_field_csvs(data_dir):
-    """递归查找 <field>/<field>bdypt.csv (兼容 有障碍物/无障碍物 分类子目录)。"""
-    return [p for p in sorted(data_dir.rglob("*bdypt.csv"))
-            if p.name == f"{p.parent.name}bdypt.csv"]
-
-
-def main():
-    data_dir = Path(__file__).parent / ".." / ".." / "data" / "实验地块数据"
-    if not data_dir.exists():
-        data_dir = Path("/home/jiao/Fields2Cover/data/实验地块数据")
-    # 输出固定到脚本所在目录的 my_results/ (tutorials/python/my_results/)
-    output = str(Path(__file__).parent / "my_results")
-    target = None
-    for i, a in enumerate(sys.argv[1:]):
-        if a == "--field" and i + 2 < len(sys.argv): target = sys.argv[i + 2]
-        elif a == "--output" and i + 2 < len(sys.argv): output = sys.argv[i + 2]
-    out_path = Path(output); out_path.mkdir(parents=True, exist_ok=True)
-
-    csv_files = []
-    if target:
-        p = data_dir / target / f"{target}bdypt.csv"
-        if p.exists(): csv_files.append(str(p))
-        else:
-            for cand in find_field_csvs(data_dir):
-                if cand.parent.name == target:
-                    csv_files.append(str(cand))
-                    break
-    else:
-        csv_files = [str(p) for p in find_field_csvs(data_dir)]
-    if not csv_files: print(f"未找到CSV: {data_dir}"); return
-
-    for csv_path in csv_files:
-        fid = Path(csv_path).stem.replace("bdypt", "")
-        field = csv_to_field(csv_path)
-
-        u = field.clone()
-        f2c.Transform.transformToUTM(u)
-
-        robot = f2c.Robot(2.0, 6.0, 0.5, 0.2)
-        opt = f2c.Options()
-        opt.hg_swaths = 3  # 固定地头宽度 = 车宽 × 3 = 6m
-
-        # 在 UTM 米制坐标系下规划(绝对坐标, 单位: 米)
-        cells = u.getCellsAbsPosition()
-        with Timer() as plan_timer:
-            cov_route = f2c.planCovRoute(robot, cells, opt)
-            cov_path = f2c.planCovPath(robot, cells, opt)
-        planning_time_s = plan_timer.elapsed
-
-        # 评价指标: 参考区 = 扣除地头后的内部作业区(planCovRoute 内部同样使用)
-        mainland = f2c.HG_Const_gen().generateHeadlandArea(
-            cells, robot.getWidth(), opt.hg_swaths)
-        plan_metrics = evaluate_plan(
-            mainland, route_all_swaths(cov_route), cov_path,
-            planning_time_s=planning_time_s)
-
-        # 局部坐标参考原点 = 地块质心(其真实 UTM 坐标保留, 可双向换算)
-        cx, cy = field_centroid_utm(cells)
-
-        # 每种图出两个版本: 真实 UTM(绝对) + 局部米制(以质心为原点)
-        plot_route(fid, cells, cov_route, str(out_path / f"{fid}_route.png"))
-        plot_route(fid, cells, cov_route, str(out_path / f"{fid}_route_local.png"),
-                   origin=(cx, cy))
-        plot_path(fid, cells, cov_path, str(out_path / f"{fid}_path.png"))
-        plot_path(fid, cells, cov_path, str(out_path / f"{fid}_path_local.png"),
-                  origin=(cx, cy))
-
-        print(f"  [{fid}]  {u.area()/10000:.1f}ha  → {out_path}/{fid}_*.png")
-        print(f"        局部坐标参考原点(地块质心) UTM(E,N)=({cx:.2f}, {cy:.2f})  "
-              f"local = UTM − 原点")
-        print(f"        {format_metrics(plan_metrics)}")
-
-    print(f"\n✓ 结果: {out_path.resolve()}/")
-
-
-if __name__ == "__main__":
-    main()

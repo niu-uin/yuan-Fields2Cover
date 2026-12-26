@@ -321,7 +321,9 @@ def plan_field(cfg):
     cx, cy = field_centroid_utm(cells)
     area_ha = u.area() / 10000.0
 
-    robot = f2c.Robot(robot_width, robot_width * 3, 0.5, 0.2)
+    robot = f2c.Robot(robot_width, robot_width * 3)
+    robot.setMinTurningRadius(0.5)  # m (构造函数第3参是最大曲率, 不是半径)
+    robot.setMaxDiffCurv(0.2)
     hg = f2c.HG_Const_gen()
 
     # ---- 2. 地头生成 ----
