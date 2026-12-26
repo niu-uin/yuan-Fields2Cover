@@ -767,7 +767,8 @@ def _invoke_worker(cfg, timeout=BATCH_FIELD_TIMEOUT):
 def _run_one_batch_field(fid, csv_path, category, params, batch_dir):
     """后台线程中处理单个地块, 返回统一格式的结果 dict。"""
     t0 = time.perf_counter()
-    field_dir = Path(batch_dir) / fid
+    category_dir = _sanitize_id(category or "未分类")
+    field_dir = Path(batch_dir) / category_dir / fid
     cfg = {
         "csv_path": str(csv_path),
         "fid": fid,
@@ -1066,18 +1067,25 @@ def _batch_csv_row(res):
     }
 
 
+def _write_batch_summary_csv(path, results):
+    """写出批量汇总 CSV(无结果时也写出表头)。"""
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow([BATCH_CSV_LABELS[k] for k in BATCH_CSV_COLUMNS])
+        for r in results:
+            row = _batch_csv_row(r)
+            writer.writerow([row.get(k, "") for k in BATCH_CSV_COLUMNS])
+
+
 def _write_batch_outputs(batch_dir, results, params):
-    """把当前批量结果写入汇总 CSV 与 JSON(每完成一块都更新)。"""
+    """把当前批量结果写入汇总 CSV 与 JSON(每完成一块都更新)。
+
+    除合并输出外, 还按"有障碍物"/"无障碍物"分类分别生成
+    batch_summary_<分类>.csv 与 batch_overall_evaluation_<分类>.csv。
+    """
     batch_dir = Path(batch_dir)
     batch_dir.mkdir(parents=True, exist_ok=True)
-    rows = [_batch_csv_row(r) for r in results]
-    if rows:
-        csv_path = batch_dir / "batch_summary.csv"
-        with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            writer.writerow([BATCH_CSV_LABELS[k] for k in BATCH_CSV_COLUMNS])
-            for row in rows:
-                writer.writerow([row.get(k, "") for k in BATCH_CSV_COLUMNS])
+    _write_batch_summary_csv(batch_dir / "batch_summary.csv", results)
     payload = {
         "params": params,
         "summary": _batch_summary(results),
@@ -1087,6 +1095,20 @@ def _write_batch_outputs(batch_dir, results, params):
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     _write_overall_evaluation_csv(
         batch_dir / "batch_overall_evaluation.csv", results)
+
+    # 按有障碍物/无障碍物分文件夹输出, 每个分类文件夹内含该分类的汇总与评价 CSV
+    grouped = {"有障碍物": [], "无障碍物": []}
+    for r in results:
+        cat = r.get("category") or "未分类"
+        grouped.setdefault(cat, []).append(r)
+    for cat, items in grouped.items():
+        if not items and cat not in ("有障碍物", "无障碍物"):
+            continue
+        cat_dir = batch_dir / _sanitize_id(cat)
+        cat_dir.mkdir(parents=True, exist_ok=True)
+        _write_batch_summary_csv(cat_dir / "batch_summary.csv", items)
+        _write_overall_evaluation_csv(
+            cat_dir / "batch_overall_evaluation.csv", items)
 
 
 def _run_batch_job(job_id, items, params, batch_dir):
@@ -1403,12 +1425,13 @@ def batch_status(job_id):
         if r.get("success"):
             r.pop("log", None)
         fid = r.get("field_id") or ""
+        cat_dir = _sanitize_id(r.get("category") or "未分类")
         for step in r.get("steps", []) or []:
             for img in step.get("images", []) or []:
                 rel = img.get("relpath") or img["filename"]
                 img["url"] = url_for(
                     "serve_image",
-                    filename=f"{snapshot['output_subdir']}/{fid}/{rel}")
+                    filename=f"{snapshot['output_subdir']}/{cat_dir}/{fid}/{rel}")
     snapshot["summary"] = _batch_summary(results)
     snapshot["success"] = True
     return jsonify(snapshot)
@@ -1430,36 +1453,48 @@ def batch_cancel(job_id):
 
 @app.route("/api/batch/download/<job_id>")
 def batch_download(job_id):
-    """下载批量汇总 CSV。"""
+    """下载批量汇总 CSV; 可选 ?category=有障碍物/无障碍物 下载分类文件。"""
     with BATCH_LOCK:
         job = BATCH_JOBS.get(job_id)
         if job is None:
             return jsonify({"success": False, "error": "任务不存在"}), 404
         batch_dir = Path(job["output_dir"])
-    if not (batch_dir / "batch_summary.csv").exists():
+    category = (request.args.get("category") or "").strip()
+    if category:
+        target_dir = batch_dir / _sanitize_id(category)
+        filename = "batch_summary.csv"
+    else:
+        target_dir = batch_dir
+        filename = "batch_summary.csv"
+    if not (target_dir / filename).exists():
         return jsonify({"success": False,
                         "error": "汇总文件尚未生成, 请等待至少一块地处理完成"}), 404
+    tag = f"_{category}" if category else ""
     return send_from_directory(
-        str(batch_dir), "batch_summary.csv",
+        str(target_dir), filename,
         as_attachment=True,
-        download_name=f"batch_{job_id}_summary.csv")
+        download_name=f"batch_{job_id}_summary{tag}.csv")
 
 
 @app.route("/api/batch/download-overall/<job_id>")
 def batch_download_overall(job_id):
-    """下载批量处理总体评价 CSV。"""
+    """下载批量处理总体评价 CSV; 可选 ?category=有障碍物/无障碍物 下载分类文件。"""
     with BATCH_LOCK:
         job = BATCH_JOBS.get(job_id)
         if job is None:
             return jsonify({"success": False, "error": "任务不存在"}), 404
         batch_dir = Path(job["output_dir"])
-    if not (batch_dir / "batch_overall_evaluation.csv").exists():
+    category = (request.args.get("category") or "").strip()
+    target_dir = batch_dir / _sanitize_id(category) if category else batch_dir
+    filename = "batch_overall_evaluation.csv"
+    if not (target_dir / filename).exists():
         return jsonify({"success": False,
                         "error": "总体评价文件尚未生成, 请等待至少一块地处理完成"}), 404
+    tag = f"_{category}" if category else ""
     return send_from_directory(
-        str(batch_dir), "batch_overall_evaluation.csv",
+        str(target_dir), filename,
         as_attachment=True,
-        download_name=f"batch_{job_id}_overall_evaluation.csv")
+        download_name=f"batch_{job_id}_overall_evaluation{tag}.csv")
 
 
 @app.route("/api/image/<path:filename>")
