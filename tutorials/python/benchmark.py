@@ -94,19 +94,13 @@ THRESHOLDS = {
     "planning_time_s": ("<=", 60.0),
 }
 
-SG_ALGS = {"brute": f2c.SGAlg_BRUTE_FORCE, "given": f2c.SGAlg_GIVEN_ANGLE}
+SG_ALGS = ("brute", "given")
 SG_OBJS = {
-    "n_swath_mod": f2c.SGObjFunc_N_SWATH_MOD,
-    "n_swath": f2c.SGObjFunc_N_SWATH,
-    "swath_length": f2c.SGObjFunc_SWATH_LENGTH,
-    "field_cov": f2c.SGObjFunc_FIELD_COV,
-    "overlaps": f2c.SGObjFunc_OVERLAPS,
-}
-PP_ALGS = {
-    "dubins": f2c.PPAlg_DUBINS,
-    "dubins_cc": f2c.PPAlg_DUBINS_CC,
-    "reeds_shepp": f2c.PPAlg_REEDS_SHEPP,
-    "reeds_shepp_hc": f2c.PPAlg_REEDS_SHEPP_HC,
+    "n_swath_mod": f2c.OBJ_NSwathModified,
+    "n_swath": f2c.OBJ_NSwath,
+    "swath_length": f2c.OBJ_SwathLength,
+    "field_cov": f2c.OBJ_FieldCoverage,
+    "overlaps": f2c.OBJ_Overlaps,
 }
 PP_TURNS = {
     "dubins": f2c.PP_DubinsCurves,
@@ -116,9 +110,9 @@ PP_TURNS = {
 }
 
 OUT_COLUMNS = [
-    "fid", "dataset", "area_ha", "complex", "fill_ratio", "holes",
-    "thin_loss", "mid_parts", "main_parts", "main_ratio",
-    "success", "error",
+    "fid", "dataset", "headland_width_m", "area_ha", "complex",
+    "fill_ratio", "holes", "thin_loss", "mid_parts", "main_parts",
+    "main_ratio", "success", "error",
     "coverage_rate", "overlap_rate", "overlap_of_field_rate",
     "nonwork_ratio", "n_turns", "turns_per_ha",
     "work_length_m", "nonwork_length_m", "total_length_m",
@@ -174,20 +168,59 @@ def build_robot(args):
     return robot
 
 
-def build_options(args):
-    opt = f2c.Options()
-    opt.hg_swaths = args.hg_swaths
-    opt.sg_alg = SG_ALGS[args.sg_alg]
-    opt.sg_obj = SG_OBJS[args.sg_obj]
-    opt.sg_angle = math.radians(args.sg_angle)
-    opt.pp_alg = PP_ALGS[args.pp_alg]
-    return opt
+def headland_plan(args, robot):
+    """计算地头圈数与实际地头宽度。
+
+    请求地头宽默认等于机器人最小转弯半径(--min-radius), 可用 --headland-width
+    覆盖; 每圈间距 = 幅宽(cov_width), 圈数 = ceil(请求宽度 / 幅宽),
+    实际地头宽度 = 圈数 * 幅宽。
+    返回 (请求宽度, 圈数, 实际宽度), 单位均为米。
+    """
+    requested = (args.headland_width if args.headland_width is not None
+                 else args.min_radius)
+    if requested <= 0.0:
+        raise SystemExit("地头宽度必须大于 0")
+    spacing = robot.getCovWidth()
+    if spacing <= 0.0:
+        raise SystemExit("幅宽(cov_width)必须大于 0")
+    n_rings = max(1, int(math.ceil(requested / spacing - 1e-9)))
+    return requested, n_rings, n_rings * spacing
 
 
-def run_one(fid, csv_path, dataset, robot, opt, pp_alg, timeout):
+def plan_route(robot, cells, args, n_rings):
+    """按幅宽间距生成地头, 再规划作业带与覆盖顺序 Route(等价于
+    planCovRoute, 但地头环间距使用幅宽而不是车宽)。"""
+    spacing = robot.getCovWidth()
+    hg = f2c.HG_Const_gen()
+    mainland = hg.generateHeadlandArea(cells, spacing, n_rings)
+    if mainland.size() == 0 or mainland.area() <= 1e-6:
+        raise RuntimeError("扣除地头后作业区为空(地头宽于地块)")
+    hl_swaths = hg.generateHeadlandSwaths(cells, spacing, n_rings)
+    if not hl_swaths:
+        raise RuntimeError("未生成地头环")
+    fast_hl_rings = hl_swaths[int(math.floor(0.5 * n_rings))]
+    if fast_hl_rings.size() == 0 or fast_hl_rings.area() <= 1e-9:
+        raise RuntimeError("地头环为空(地头宽于地块)")
+
+    bf = f2c.SG_BruteForce()
+    if args.sg_alg == "brute":
+        sbc = bf.generateBestSwaths(
+            SG_OBJS[args.sg_obj](), robot.getCovWidth(), mainland)
+    else:
+        sbc = bf.generateSwaths(
+            math.radians(args.sg_angle), robot.getCovWidth(), mainland)
+    if sbc.sizeTotal() == 0:
+        raise RuntimeError("未生成任何作业带")
+    route = f2c.RP_RoutePlannerBase().genRoute(fast_hl_rings, sbc)
+    return route, mainland
+
+
+def run_one(fid, csv_path, dataset, robot, args, n_rings, headland_width,
+            timeout):
     """运行一个地块, 返回一行结果 dict; 异常/超时记为失败而不中断基准。"""
     row = {k: None for k in OUT_COLUMNS}
-    row.update(fid=fid, dataset=dataset, success=0, error="", complex=0)
+    row.update(fid=fid, dataset=dataset, headland_width_m=headland_width,
+               success=0, error="", complex=0)
     old_handler = signal.getsignal(signal.SIGALRM)
     signal.signal(signal.SIGALRM, _alarm_handler)
     signal.alarm(int(timeout))
@@ -196,21 +229,16 @@ def run_one(fid, csv_path, dataset, robot, opt, pp_alg, timeout):
         u = field.clone()
         f2c.Transform.transformToUTM(u)
         cells = u.getCellsAbsPosition()
-        headland_width = robot.getWidth() * opt.hg_swaths
 
         desc = analyze_field(cells, headland_width)
         # 只规划一次 route, 再基于该 route 规划 path。
         # (planCovPath 内部会重新调用 planCovRoute, 与前面的 planCovRoute
         #  叠加会把 route 规划重复算一遍)
         with Timer() as plan_timer:
-            route = f2c.planCovRoute(robot, cells, opt)
+            route, mainland = plan_route(robot, cells, args, n_rings)
             path = f2c.PP_PathPlanning.planPath(
-                robot, route, PP_TURNS[pp_alg]())
+                robot, route, PP_TURNS[args.pp_alg]())
 
-        mainland = f2c.HG_Const_gen().generateHeadlandArea(
-            cells, robot.getWidth(), opt.hg_swaths)
-        if mainland.area() <= 1e-6:
-            raise RuntimeError("扣除地头后作业区为空(地头宽于地块)")
         swaths = route_all_swaths(route)
         if swaths.size() == 0:
             raise RuntimeError("未生成任何作业带")
@@ -483,13 +511,13 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def default_tag(args):
+def default_tag(args, headland_width):
     parts = [args.sg_alg]
     if args.sg_alg == "given":
         parts.append(f"{args.sg_angle:g}deg")
     parts.append(args.sg_obj)
     parts.append(args.pp_alg)
-    parts.append(f"hg{args.hg_swaths}")
+    parts.append(f"hw{headland_width:g}")
     return "_".join(parts)
 
 
@@ -514,12 +542,15 @@ def main():
     ap.add_argument("--cruise-vel", type=float, default=1.0)
     ap.add_argument("--turn-vel", type=float, default=1.0)
     # 算法参数
-    ap.add_argument("--hg-swaths", type=int, default=3)
+    ap.add_argument("--headland-width", type=float, default=None,
+                    help="地头宽度(米); 默认等于机器人最小转弯半径("
+                         "--min-radius); 地头圈数=ceil(地头宽/幅宽), "
+                         "每圈间距=幅宽")
     ap.add_argument("--sg-alg", choices=sorted(SG_ALGS), default="brute")
     ap.add_argument("--sg-angle", type=float, default=0.0,
                     help="--sg-alg given 时的固定作业角度(度)")
     ap.add_argument("--sg-obj", choices=sorted(SG_OBJS), default="n_swath_mod")
-    ap.add_argument("--pp-alg", choices=sorted(PP_ALGS), default="dubins")
+    ap.add_argument("--pp-alg", choices=sorted(PP_TURNS), default="dubins")
     ap.add_argument("--compare", nargs=2, metavar=("A.csv", "B.csv"),
                     help="不运行规划, 直接配对比较两次基准结果")
     args = ap.parse_args()
@@ -528,7 +559,10 @@ def main():
         compare_runs(args.compare[0], args.compare[1])
         return
 
-    tag = args.tag or default_tag(args)
+    robot = build_robot(args)
+    requested_hw, n_rings, headland_width = headland_plan(args, robot)
+
+    tag = args.tag or default_tag(args, requested_hw)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out_dir = Path(args.output_dir) if args.output_dir else \
         TUTORIALS_DIR / "my_results" / "benchmark" / f"{tag}_{stamp}"
@@ -538,14 +572,15 @@ def main():
     if not fields:
         raise SystemExit(f"未找到地块: {DATA_ROOT / args.dataset}")
 
-    robot = build_robot(args)
-    opt = build_options(args)
     config = {
         "dataset": args.dataset, "fields": [fid for fid, _ in fields],
         "robot_width": args.robot_width, "cov_width": args.cov_width,
         "min_radius": args.min_radius, "max_diff_curv": args.max_diff_curv,
         "cruise_vel": args.cruise_vel, "turn_vel": args.turn_vel,
-        "hg_swaths": args.hg_swaths, "sg_alg": args.sg_alg,
+        "headland_width_requested_m": requested_hw,
+        "headland_width_m": headland_width,
+        "headland_rings": n_rings,
+        "sg_alg": args.sg_alg,
         "sg_angle_deg": args.sg_angle, "sg_obj": args.sg_obj,
         "pp_alg": args.pp_alg, "timestamp": stamp, "tag": tag,
     }
@@ -553,11 +588,13 @@ def main():
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"数据集: {args.dataset}  地块数: {len(fields)}  标签: {tag}")
+    print(f"地头宽度: 请求 {requested_hw:g} m -> 实际 {headland_width:g} m "
+          f"({n_rings} 圈, 每圈间距 {robot.getCovWidth():g} m)")
     rows = []
     for i, (fid, path) in enumerate(fields, 1):
         t0 = time.perf_counter()
-        row = run_one(fid, path, args.dataset, robot, opt, args.pp_alg,
-                      args.timeout)
+        row = run_one(fid, path, args.dataset, robot, args, n_rings,
+                      headland_width, args.timeout)
         elapsed = time.perf_counter() - t0
         rows.append(row)
         state = "OK " if int(row["success"]) else "FAIL"
