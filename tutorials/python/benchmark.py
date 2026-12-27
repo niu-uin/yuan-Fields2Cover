@@ -74,6 +74,9 @@ DATA_ROOT = TUTORIALS_DIR.parent.parent / "data"
 # 指标: (字段名, 中文名, 方向 up/down, 格式 pct/num/int)
 METRIC_SPECS = [
     ("coverage_rate", "覆盖率", "up", "pct"),
+    ("coverage_work", "覆盖率(作业区)", "up", "pct"),
+    ("coverage_field", "覆盖率(全地块)", "up", "pct"),
+    ("headland_coverage", "地头覆盖率", "up", "pct"),
     ("overlap_rate", "重叠率(占覆盖)", "down", "pct"),
     ("overlap_of_field_rate", "重叠率(占作业区)", "down", "pct"),
     ("nonwork_ratio", "非作业行程占比", "down", "pct"),
@@ -89,6 +92,7 @@ METRIC_BY_KEY = {m[0]: m for m in METRIC_SPECS}
 # 达标阈值(可按实际作业要求修改)
 THRESHOLDS = {
     "coverage_rate": (">=", 0.99),
+    "coverage_field": (">=", 0.99),
     "overlap_rate": ("<=", 0.01),
     "nonwork_ratio": ("<=", 0.10),
     "planning_time_s": ("<=", 60.0),
@@ -113,7 +117,9 @@ OUT_COLUMNS = [
     "fid", "dataset", "headland_width_m", "area_ha", "complex",
     "fill_ratio", "holes", "thin_loss", "mid_parts", "main_parts",
     "main_ratio", "success", "error",
-    "coverage_rate", "overlap_rate", "overlap_of_field_rate",
+    "coverage_rate", "coverage_work", "coverage_field",
+    "headland_coverage",
+    "overlap_rate", "overlap_of_field_rate",
     "nonwork_ratio", "n_turns", "turns_per_ha",
     "work_length_m", "nonwork_length_m", "total_length_m",
     "path_length_index", "time_per_ha_h", "work_time_per_ha_h",
@@ -235,9 +241,12 @@ def run_one(fid, csv_path, dataset, robot, args, n_rings, headland_width,
             raise RuntimeError("未生成任何作业带")
         if path.size() == 0:
             raise RuntimeError("规划路径为空")
+        # 地头 = 原地块 − simple 流程 mainland(只含真实外边界地头环和障碍环)
+        headland_cells = cells.difference(mainland)
         metrics = evaluate_plan(
             mainland, swaths, path,
-            field_all=cells, cov_width=robot.getCovWidth(),
+            field_all=cells, headland=headland_cells,
+            cov_width=robot.getCovWidth(),
             planning_time_s=plan_timer.elapsed)
 
         area_ha = desc["area_ha"]
@@ -259,10 +268,12 @@ def run_one(fid, csv_path, dataset, robot, args, n_rings, headland_width,
             "path_length_index": total_len / min_len if min_len > 0 else 0.0,
             "success": 1,
         })
-        for key in ("coverage_rate", "overlap_rate", "overlap_of_field_rate",
-                    "nonwork_ratio", "n_turns", "work_length_m",
-                    "nonwork_length_m", "total_length_m", "time_per_ha_h",
-                    "work_time_per_ha_h", "total_time_s", "planning_time_s"):
+        for key in ("coverage_rate", "coverage_work", "coverage_field",
+                    "headland_coverage", "overlap_rate",
+                    "overlap_of_field_rate", "nonwork_ratio", "n_turns",
+                    "work_length_m", "nonwork_length_m", "total_length_m",
+                    "time_per_ha_h", "work_time_per_ha_h", "total_time_s",
+                    "planning_time_s"):
             row[key] = metrics[key]
     except FieldTimeout:
         row["error"] = f"超时 > {timeout}s"
@@ -386,7 +397,8 @@ def summarize(rows):
                           if 5 <= (_num(r["area_ha"]) or 0) <= 20]),
         ("面积 >20 ha", [r for r in ok if (_num(r["area_ha"]) or 0) > 20]),
     ]
-    strat_keys = ["coverage_rate", "overlap_rate", "nonwork_ratio",
+    strat_keys = ["coverage_rate", "coverage_work", "coverage_field",
+                  "headland_coverage", "overlap_rate", "nonwork_ratio",
                   "path_length_index", "planning_time_s"]
     print("\n分层中位数:")
     head = f"{'分组':<14}{'n':>4}" + "".join(

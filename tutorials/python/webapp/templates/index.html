@@ -733,6 +733,9 @@
 
       <div class="metrics" id="metricsPanel" style="display:none;">
         <div class="metric"><div class="metric-label">覆盖率(作业区)</div><div class="metric-value" id="mCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">覆盖率(全地块)</div><div class="metric-value" id="mCoverageField">--</div></div>
+        <div class="metric"><div class="metric-label">地头覆盖率</div><div class="metric-value" id="mHeadlandCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">走廊(面积/占作业区)</div><div class="metric-value" id="mCorridor">--</div></div>
         <div class="metric"><div class="metric-label">地头宽度(实际/圈数)</div><div class="metric-value" id="mHeadland">--</div></div>
         <div class="metric"><div class="metric-label">重叠率(占覆盖)</div><div class="metric-value" id="mOverlap">--</div></div>
         <div class="metric"><div class="metric-label">非作业行程占比</div><div class="metric-value" id="mNonwork">--</div></div>
@@ -762,6 +765,8 @@
       <div class="metrics" id="batchSummaryMetrics" style="display:none;">
         <div class="metric"><div class="metric-label">成功率</div><div class="metric-value" id="bmSuccess">--</div></div>
         <div class="metric"><div class="metric-label">覆盖率中位数</div><div class="metric-value" id="bmCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">全地块覆盖率中位数</div><div class="metric-value" id="bmCoverageField">--</div></div>
+        <div class="metric"><div class="metric-label">地头覆盖率中位数</div><div class="metric-value" id="bmHeadlandCoverage">--</div></div>
         <div class="metric"><div class="metric-label">重叠率中位数</div><div class="metric-value" id="bmOverlap">--</div></div>
         <div class="metric"><div class="metric-label">非作业占比中位数</div><div class="metric-value" id="bmNonwork">--</div></div>
         <div class="metric"><div class="metric-label">单位面积时间中位数</div><div class="metric-value" id="bmTimePerHa">--</div></div>
@@ -774,7 +779,9 @@
             <tr>
               <th>#</th><th>地块</th><th>分类</th><th>面积(ha)</th><th>状态</th>
               <th>地头(实际 m/圈)</th>
-              <th>覆盖率</th><th>重叠率</th><th>非作业占比</th><th>转弯</th>
+              <th>覆盖率(作业区)</th><th>覆盖率(全地块)</th><th>地头覆盖率</th>
+              <th>走廊(ha/占比)</th>
+              <th>重叠率</th><th>非作业占比</th><th>转弯</th>
               <th>时间(h/ha)</th><th>规划耗时(s)</th><th>操作</th>
             </tr>
           </thead>
@@ -874,6 +881,9 @@ const resultBadge = $("resultBadge");
 const areaBadge = $("areaBadge");
 const metricsPanel = $("metricsPanel");
 const mCoverage = $("mCoverage");
+const mCoverageField = $("mCoverageField");
+const mHeadlandCoverage = $("mHeadlandCoverage");
+const mCorridor = $("mCorridor");
 const mHeadland = $("mHeadland");
 const mOverlap = $("mOverlap");
 const mNonwork = $("mNonwork");
@@ -909,6 +919,8 @@ const batchCurrent = $("batchCurrent");
 const batchSummaryMetrics = $("batchSummaryMetrics");
 const bmSuccess = $("bmSuccess");
 const bmCoverage = $("bmCoverage");
+const bmCoverageField = $("bmCoverageField");
+const bmHeadlandCoverage = $("bmHeadlandCoverage");
 const bmOverlap = $("bmOverlap");
 const bmNonwork = $("bmNonwork");
 const bmTimePerHa = $("bmTimePerHa");
@@ -1404,6 +1416,8 @@ function renderBatchSummary(summary) {
   const pct = (x) => (x && x.median != null)
     ? (x.median * 100).toFixed(2) + "%" : "--";
   bmCoverage.textContent = pct(m.coverage_rate);
+  bmCoverageField.textContent = pct(m.coverage_field);
+  bmHeadlandCoverage.textContent = pct(m.headland_coverage);
   bmOverlap.textContent = pct(m.overlap_rate);
   bmNonwork.textContent = pct(m.nonwork_ratio);
   bmTimePerHa.textContent = (m.time_per_ha_h && m.time_per_ha_h.median != null)
@@ -1465,7 +1479,14 @@ function renderBatchTable(results) {
       if (st.headland_width_requested_m != null) {
         hwTd.title = "请求 " + st.headland_width_requested_m + " m";
       }
-      add(pct(st.coverage_rate), "num");
+      const covWork = st.coverage_work != null ? st.coverage_work : st.coverage_rate;
+      add(pct(covWork), "num");
+      add(pct(st.coverage_field), "num");
+      add(pct(st.headland_coverage), "num");
+      const corridor = st.corridor_ha != null
+        ? Number(st.corridor_ha).toFixed(3) + " ha / " +
+          ((st.corridor_ratio || 0) * 100).toFixed(1) + "%" : "--";
+      add(corridor, "num");
       add(pct(st.overlap_rate), "num");
       add(pct(st.nonwork_ratio), "num");
       add(st.n_turns != null ? String(st.n_turns) : "--", "num");
@@ -1479,7 +1500,7 @@ function renderBatchTable(results) {
       td.appendChild(pill);
       td.title = r.error || "规划失败";
       tr.appendChild(td);
-      for (let k = 0; k < 7; k++) add("--", "num");
+      for (let k = 0; k < 10; k++) add("--", "num");
     }
 
     const imgList = collectResultImages(r);
@@ -1592,7 +1613,16 @@ function renderMetrics(st) {
     return;
   }
   metricsPanel.style.display = "grid";
-  mCoverage.textContent = (st.coverage_rate * 100).toFixed(2) + "%";
+  const covWork = st.coverage_work != null ? st.coverage_work : st.coverage_rate;
+  mCoverage.textContent = covWork != null
+    ? (covWork * 100).toFixed(2) + "%" : "--";
+  mCoverageField.textContent = st.coverage_field != null
+    ? (st.coverage_field * 100).toFixed(2) + "%" : "--";
+  mHeadlandCoverage.textContent = st.headland_coverage != null
+    ? (st.headland_coverage * 100).toFixed(2) + "%" : "--";
+  mCorridor.textContent = st.corridor_ha != null
+    ? Number(st.corridor_ha).toFixed(3) + " ha / " +
+      ((st.corridor_ratio || 0) * 100).toFixed(1) + "%" : "--";
   if (st.headland_width_m != null) {
     mHeadland.textContent = Number(st.headland_width_m).toFixed(2) + " m / " +
       st.headland_rings + " 圈";

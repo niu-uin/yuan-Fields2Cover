@@ -464,9 +464,21 @@ def plan_field(cfg):
     log.append(f"转弯路径 Path: {turn_name}, 总长度 {path_len:.1f} m")
 
     # ---- 7b. 评价指标 ----
+    # 地头 = 原地块 − 简单流程 mainland(只含真实外边界地头环和障碍环);
+    # 分解产生的内部走廊 = mainland − work_cells, 只做面积统计,
+    # 不计入 headland_coverage 分母。
+    headland_cells = cells.difference(mainland)
+    corridor_cells = mainland.difference(work_cells_obj)
+    corridor_area_m2 = (corridor_cells.area()
+                        if corridor_cells.size() > 0 else 0.0)
+    corridor_ha = corridor_area_m2 / 10000.0
+    mainland_area_m2 = mainland.area()
+    corridor_ratio = (corridor_area_m2 / mainland_area_m2
+                      if mainland_area_m2 > 0.0 else 0.0)
     planning_time_s = time.perf_counter() - plan_t0
     plan_metrics = evaluate_plan(work_cells_obj, swaths, path,
                                  field_all=cells,
+                                 headland=headland_cells,
                                  cov_width=robot.getCovWidth(),
                                  planning_time_s=planning_time_s)
     log.append(format_metrics(plan_metrics))
@@ -632,6 +644,11 @@ def plan_field(cfg):
             "headland_rings": int(hw_rings),
             # ---- 评价指标 ----
             "coverage_rate": round(plan_metrics["coverage_rate"], 4),
+            "coverage_work": round(plan_metrics["coverage_work"], 4),
+            "coverage_field": round(plan_metrics["coverage_field"], 4),
+            "headland_coverage": round(plan_metrics["headland_coverage"], 4),
+            "corridor_ha": round(corridor_ha, 4),
+            "corridor_ratio": round(corridor_ratio, 4),
             "covered_area_ha": round(plan_metrics["covered_area_m2"] / 10000.0, 3),
             "overlap_rate": round(plan_metrics["overlap_rate"], 6),
             "overlap_area_m2": round(plan_metrics["overlap_area_m2"], 1),
@@ -661,7 +678,9 @@ BATCH_CSV_COLUMNS = [
     "field_id", "category", "success", "error", "area_ha", "work_area_ha",
     "headland_width_requested_m", "headland_width_m", "headland_rings",
     "best_angle", "strategy_type", "n_subregions",
-    "coverage_rate", "overlap_rate", "nonwork_ratio", "path_length_index",
+    "coverage_rate", "coverage_work", "coverage_field",
+    "headland_coverage", "corridor_ha", "corridor_ratio",
+    "overlap_rate", "nonwork_ratio", "path_length_index",
     "n_swaths", "n_turns", "turns_per_ha",
     "work_length_m", "nonwork_length_m", "path_length_m", "route_length_m",
     "time_per_ha_h", "work_time_per_ha_h", "planning_time_s", "wall_time_s",
@@ -681,6 +700,11 @@ BATCH_CSV_LABELS = {
     "strategy_type": "规划策略",
     "n_subregions": "子区域数量",
     "coverage_rate": "覆盖率(%)",
+    "coverage_work": "覆盖率(作业区%)",
+    "coverage_field": "覆盖率(全地块%)",
+    "headland_coverage": "地头覆盖率(%)",
+    "corridor_ha": "走廊面积(ha)",
+    "corridor_ratio": "走廊占比(%)",
     "overlap_rate": "重叠率(占覆盖%)",
     "nonwork_ratio": "非作业行程占比(%)",
     "path_length_index": "路径长度指数",
@@ -698,7 +722,9 @@ BATCH_CSV_LABELS = {
 }
 
 BATCH_SUMMARY_KEYS = [
-    "coverage_rate", "overlap_rate", "nonwork_ratio", "path_length_index",
+    "coverage_rate", "coverage_work", "coverage_field",
+    "headland_coverage", "corridor_ha", "corridor_ratio",
+    "overlap_rate", "nonwork_ratio", "path_length_index",
     "n_turns", "turns_per_ha", "time_per_ha_h", "planning_time_s",
 ]
 
@@ -958,6 +984,11 @@ def _pct_or_none(v, ndigits=2):
 
 BATCH_OVERALL_METRICS = [
     ("coverage_rate", "覆盖率(%)", True, 2, "up", "%"),
+    ("coverage_work", "覆盖率(作业区%)", True, 2, "up", "%"),
+    ("coverage_field", "覆盖率(全地块%)", True, 2, "up", "%"),
+    ("headland_coverage", "地头覆盖率(%)", True, 2, "up", "%"),
+    ("corridor_ha", "走廊面积(ha)", False, 4, "down", "ha"),
+    ("corridor_ratio", "走廊占比(%)", True, 2, "down", "%"),
     ("overlap_rate", "重叠率(占覆盖%)", True, 4, "down", "%"),
     ("nonwork_ratio", "非作业行程占比(%)", True, 2, "down", "%"),
     ("path_length_index", "路径长度指数", False, 4, "down", "-"),
@@ -1106,6 +1137,11 @@ def _batch_csv_row(res):
                                           strat.get("type", "") or ""),
         "n_subregions": strat.get("n_subregions", ""),
         "coverage_rate": _pct_or_none(st.get("coverage_rate"), 2),
+        "coverage_work": _pct_or_none(st.get("coverage_work"), 2),
+        "coverage_field": _pct_or_none(st.get("coverage_field"), 2),
+        "headland_coverage": _pct_or_none(st.get("headland_coverage"), 2),
+        "corridor_ha": _round_or_none(st.get("corridor_ha"), 4),
+        "corridor_ratio": _pct_or_none(st.get("corridor_ratio"), 2),
         "overlap_rate": _pct_or_none(st.get("overlap_rate"), 4),
         "nonwork_ratio": _pct_or_none(st.get("nonwork_ratio"), 2),
         "path_length_index": _round_or_none(st.get("path_length_index"), 4),
