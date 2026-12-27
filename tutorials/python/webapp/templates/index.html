@@ -640,8 +640,8 @@
         <input type="number" id="robotWidth" value="2.0" step="0.1" min="0.5">
       </div>
       <div class="form-row">
-        <label for="headland">地头宽度倍数</label>
-        <input type="number" id="headland" value="3" step="1" min="1">
+        <label for="headland">地头宽度 (m)</label>
+        <input type="number" id="headland" value="6" step="0.5" min="0.1">
       </div>
 
       <hr class="divider">
@@ -733,6 +733,7 @@
 
       <div class="metrics" id="metricsPanel" style="display:none;">
         <div class="metric"><div class="metric-label">覆盖率(作业区)</div><div class="metric-value" id="mCoverage">--</div></div>
+        <div class="metric"><div class="metric-label">地头宽度(实际/圈数)</div><div class="metric-value" id="mHeadland">--</div></div>
         <div class="metric"><div class="metric-label">重叠率(占覆盖)</div><div class="metric-value" id="mOverlap">--</div></div>
         <div class="metric"><div class="metric-label">非作业行程占比</div><div class="metric-value" id="mNonwork">--</div></div>
         <div class="metric"><div class="metric-label">转弯次数</div><div class="metric-value" id="mTurns">--</div></div>
@@ -772,6 +773,7 @@
           <thead>
             <tr>
               <th>#</th><th>地块</th><th>分类</th><th>面积(ha)</th><th>状态</th>
+              <th>地头(实际 m/圈)</th>
               <th>覆盖率</th><th>重叠率</th><th>非作业占比</th><th>转弯</th>
               <th>时间(h/ha)</th><th>规划耗时(s)</th><th>操作</th>
             </tr>
@@ -872,6 +874,7 @@ const resultBadge = $("resultBadge");
 const areaBadge = $("areaBadge");
 const metricsPanel = $("metricsPanel");
 const mCoverage = $("mCoverage");
+const mHeadland = $("mHeadland");
 const mOverlap = $("mOverlap");
 const mNonwork = $("mNonwork");
 const mTurns = $("mTurns");
@@ -921,7 +924,7 @@ const batchStopBtn = $("batchStopBtn");
 /* 各步骤说明 */
 const STEP_INFO = {
   field: "原始地块: CSV 读入并转为 UTM 后的地块边界多边形。",
-  headland: "地头生成: 扣除车宽×地头倍数 的地头区域, 剩余内部区域用于作业。",
+  headland: "地头生成: 地头宽度按幅宽取整(圈数=ceil(请求地头宽/幅宽), 实际地头宽=圈数×幅宽), 每圈间距=幅宽。",
   decomposition: "区域分解: 复杂地块分解为若干较简单子区域(不同颜色), 橙色虚线为扣除内部转弯通道后的作业区。简单地块不做分解。",
   swaths: "作业带生成: 在各作业子区域上按角度铺满等宽作业带。",
   best_angle: "最佳角度搜索: 0°–180° 遍历目标值, 红色竖线为最优角度。",
@@ -1162,7 +1165,7 @@ startBtn.addEventListener("click", async () => {
   if (state.file) fd.append("file", state.file);
   else fd.append("field_id", state.fieldId);
   fd.append("robot_width", robotWidth.value);
-  fd.append("headland_multiplier", headland.value);
+  fd.append("headland_width", headland.value);
   fd.append("swath_angle_mode", cbAutoAngle.checked ? "auto" : "manual");
   fd.append("swath_angle", angleSlider.value);
   fd.append("route_algorithm", routeAlgo.value);
@@ -1207,7 +1210,7 @@ startBtn.addEventListener("click", async () => {
 function batchParamsFormData() {
   const fd = new FormData();
   fd.append("robot_width", robotWidth.value);
-  fd.append("headland_multiplier", headland.value);
+  fd.append("headland_width", headland.value);
   fd.append("swath_angle_mode", cbAutoAngle.checked ? "auto" : "manual");
   fd.append("swath_angle", angleSlider.value);
   fd.append("route_algorithm", routeAlgo.value);
@@ -1283,6 +1286,11 @@ async function startBatch() {
     state.batchOutputSubdir = data.output_subdir;
     batchOutDir.textContent = data.output_dir;
     batchProgressBadge.textContent = "0 / " + data.total;
+    if (data.headland_width_m != null) {
+      appendLog("地头宽度: 请求 " + data.headland_width_requested_m +
+        " m → 实际 " + data.headland_width_m + " m (" +
+        data.headland_rings + " 圈)");
+    }
     pollBatch();
   } catch (e) {
     showError("批量请求失败: " + e.message);
@@ -1450,6 +1458,13 @@ function renderBatchTable(results) {
       td.appendChild(pill);
       tr.appendChild(td);
       const pct = (v) => v != null ? (v * 100).toFixed(2) + "%" : "--";
+      const hw = st.headland_width_m != null
+        ? Number(st.headland_width_m).toFixed(2) + " m / " +
+          st.headland_rings + " 圈" : "--";
+      const hwTd = add(hw, "num");
+      if (st.headland_width_requested_m != null) {
+        hwTd.title = "请求 " + st.headland_width_requested_m + " m";
+      }
       add(pct(st.coverage_rate), "num");
       add(pct(st.overlap_rate), "num");
       add(pct(st.nonwork_ratio), "num");
@@ -1464,7 +1479,7 @@ function renderBatchTable(results) {
       td.appendChild(pill);
       td.title = r.error || "规划失败";
       tr.appendChild(td);
-      for (let k = 0; k < 6; k++) add("--", "num");
+      for (let k = 0; k < 7; k++) add("--", "num");
     }
 
     const imgList = collectResultImages(r);
@@ -1578,6 +1593,14 @@ function renderMetrics(st) {
   }
   metricsPanel.style.display = "grid";
   mCoverage.textContent = (st.coverage_rate * 100).toFixed(2) + "%";
+  if (st.headland_width_m != null) {
+    mHeadland.textContent = Number(st.headland_width_m).toFixed(2) + " m / " +
+      st.headland_rings + " 圈";
+    mHeadland.title = "请求 " + st.headland_width_requested_m + " m";
+  } else {
+    mHeadland.textContent = "--";
+    mHeadland.title = "";
+  }
   mOverlap.textContent = (st.overlap_rate * 100).toFixed(2) + "%";
   mNonwork.textContent = (st.nonwork_ratio * 100).toFixed(2) + "%";
   mTurns.textContent = st.n_turns + " 次";

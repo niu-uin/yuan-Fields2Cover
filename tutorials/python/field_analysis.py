@@ -26,6 +26,42 @@ import fields2cover as f2c
 
 
 # ---------------------------------------------------------------------------
+# 地头宽度换算(与幅宽取整)
+# ---------------------------------------------------------------------------
+def resolve_headland_width(requested_width, cov_width,
+                           min_turning_radius=0.0):
+    """把请求地头宽度换算成 F2C 地头环参数。
+
+    规则:
+      圈数 = max(1, ceil(请求地头宽 / 幅宽))
+      实际地头宽 = 圈数 * 幅宽
+    未填写(requested_width 为 None 或空字符串)时, 请求地头宽默认取
+    max(幅宽, 最小转弯半径)。
+
+    参数:
+      requested_width: 用户请求的地头宽度(米), None/"" 表示未填写
+      cov_width:       机具幅宽(米), 同时作为每圈地头间距
+      min_turning_radius: 机器人最小转弯半径(米), 仅用于默认值
+
+    返回 (requested_m, rings, actual_m), 单位均为米。
+    """
+    cov_width = float(cov_width)
+    if not math.isfinite(cov_width) or cov_width <= 0.0:
+        raise ValueError("幅宽必须大于 0")
+    blank = (requested_width is None
+             or (isinstance(requested_width, str)
+                 and requested_width.strip() == ""))
+    if blank:
+        requested = max(cov_width, float(min_turning_radius or 0.0))
+    else:
+        requested = float(requested_width)
+        if not math.isfinite(requested) or requested <= 0.0:
+            raise ValueError("地头宽度必须大于 0")
+    rings = max(1, int(math.ceil(requested / cov_width - 1e-9)))
+    return requested, rings, rings * cov_width
+
+
+# ---------------------------------------------------------------------------
 # 基础几何工具
 # ---------------------------------------------------------------------------
 def _ring_xy(ring):

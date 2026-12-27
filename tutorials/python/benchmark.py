@@ -65,7 +65,7 @@ if os.path.exists(os.path.join(_SITE, "fields2cover.py")):
 import fields2cover as f2c
 
 from evaluation_metrics import Timer, evaluate_plan
-from field_analysis import analyze_field
+from field_analysis import analyze_field, resolve_headland_width
 from run_my_fields import csv_to_field, route_all_swaths
 
 TUTORIALS_DIR = Path(__file__).resolve().parent
@@ -169,22 +169,13 @@ def build_robot(args):
 
 
 def headland_plan(args, robot):
-    """计算地头圈数与实际地头宽度。
-
-    请求地头宽默认等于机器人最小转弯半径(--min-radius), 可用 --headland-width
-    覆盖; 每圈间距 = 幅宽(cov_width), 圈数 = ceil(请求宽度 / 幅宽),
-    实际地头宽度 = 圈数 * 幅宽。
-    返回 (请求宽度, 圈数, 实际宽度), 单位均为米。
-    """
-    requested = (args.headland_width if args.headland_width is not None
-                 else args.min_radius)
-    if requested <= 0.0:
-        raise SystemExit("地头宽度必须大于 0")
-    spacing = robot.getCovWidth()
-    if spacing <= 0.0:
-        raise SystemExit("幅宽(cov_width)必须大于 0")
-    n_rings = max(1, int(math.ceil(requested / spacing - 1e-9)))
-    return requested, n_rings, n_rings * spacing
+    """按统一规则(resolve_headland_width)计算地头圈数与实际宽度。"""
+    try:
+        return resolve_headland_width(
+            args.headland_width, robot.getCovWidth(),
+            robot.getMinTurningRadius())
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
 
 def plan_route(robot, cells, args, n_rings):
@@ -543,8 +534,8 @@ def main():
     ap.add_argument("--turn-vel", type=float, default=1.0)
     # 算法参数
     ap.add_argument("--headland-width", type=float, default=None,
-                    help="地头宽度(米); 默认等于机器人最小转弯半径("
-                         "--min-radius); 地头圈数=ceil(地头宽/幅宽), "
+                    help="请求地头宽度(米); 未填写默认取 max(幅宽, 最小转弯半径); "
+                         "圈数=max(1,ceil(地头宽/幅宽)), 实际地头宽=圈数×幅宽, "
                          "每圈间距=幅宽")
     ap.add_argument("--sg-alg", choices=sorted(SG_ALGS), default="brute")
     ap.add_argument("--sg-angle", type=float, default=0.0,

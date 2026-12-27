@@ -55,7 +55,11 @@ from run_my_fields import (
     plot_route,
     plot_path,
 )
-from field_analysis import analyze_field, split_headland_plan
+from field_analysis import (
+    analyze_field,
+    split_headland_plan,
+    resolve_headland_width,
+)
 from evaluation_metrics import evaluate_plan, format_metrics
 import fields2cover as f2c
 
@@ -288,7 +292,7 @@ STEP_NAMES = {
 def plan_field(cfg):
     """完整分步规划流程(底层 API)。
 
-    cfg: csv_path / fid / robot_width / headland_multiplier /
+    cfg: csv_path / fid / robot_width / headland_width /
          swath_angle_mode / swath_angle / route_algorithm / path_turn_type /
          output_steps / output_utm / output_local / results_dir
 
@@ -301,7 +305,6 @@ def plan_field(cfg):
     dir_utm = results_dir / "绝对UTM" if split_coord_dirs else results_dir
     dir_local = results_dir / "局部米制" if split_coord_dirs else results_dir
     robot_width = float(cfg["robot_width"])
-    headland_multiplier = int(cfg["headland_multiplier"])
     swath_angle_mode = cfg.get("swath_angle_mode", "auto")
     swath_angle = float(cfg.get("swath_angle", 0.0))
     route_algorithm = cfg.get("route_algorithm", "boustrophedon")
@@ -326,19 +329,29 @@ def plan_field(cfg):
     robot.setMaxDiffCurv(0.2)
     hg = f2c.HG_Const_gen()
 
+    try:
+        hw_requested, hw_rings, headland_width = resolve_headland_width(
+            cfg.get("headland_width"), robot.getCovWidth(),
+            robot.getMinTurningRadius())
+    except ValueError as exc:
+        raise ValueError(str(exc))
+
     # ---- 2. 地头生成 ----
     plan_t0 = time.perf_counter()
     _t0 = time.perf_counter()
-    mainland = hg.generateHeadlandArea(cells, robot.getWidth(), headland_multiplier)
+    # 每圈间距 = 幅宽(cov_width), 圈数 = max(1, ceil(请求地头宽 / 幅宽))
+    mainland = hg.generateHeadlandArea(cells, robot.getCovWidth(), hw_rings)
     if mainland.size() == 0 or mainland.area() <= 1e-6:
         raise ValueError("地头宽度过大: 扣除地头后内部作业区域为空, "
-                         "请减小地头宽度倍数或车宽。")
-    hl_swaths = hg.generateHeadlandSwaths(cells, robot.getWidth(), headland_multiplier)
-    fast_hl = hl_swaths[int(math.floor(0.5 * headland_multiplier))]
+                         "请减小地头宽度或车宽。")
+    hl_swaths = hg.generateHeadlandSwaths(cells, robot.getCovWidth(), hw_rings)
+    fast_hl = hl_swaths[int(math.floor(0.5 * hw_rings))]
     stage_times["headland"] = time.perf_counter() - _t0
+    log.append(f"地头宽度: 请求 {hw_requested:g} m → 实际 {headland_width:g} m "
+               f"({hw_rings} 圈, 每圈间距 {robot.getCovWidth():g} m)")
     log.append(f"地头生成: 原始 {cells.area()/10000:.2f} ha → "
                f"内部作业区 {mainland.area()/10000:.2f} ha "
-               f"(地头宽度 = 车宽×{headland_multiplier} = {robot_width*headland_multiplier:.0f} m)")
+               f"(地头宽度 {headland_width:g} m, {hw_rings} 圈)")
 
     # ---- 3. 作业角度 ----
     # 不规则地块扣除地头后可能被切成多个互不相连的子区域(mainland 含多个 cell)。
@@ -367,7 +380,6 @@ def plan_field(cfg):
     # 简单地块(边界规则、无明显凹陷/狭窄通道): 沿用原有流程, 不做分解。
     # 复杂地块: 中层地头(H/2)分解 -> 子区域各留 H/2 转弯通道 -> 分别生成作业带,
     #           Route 在中层地头走廊中规划(内部共享边界只预留 H, 不重复预留)。
-    headland_width = robot_width * headland_multiplier
     _t0 = time.perf_counter()
     analysis = analyze_field(cells, headland_width)
     stage_times["analysis"] = time.perf_counter() - _t0
@@ -592,6 +604,12 @@ def plan_field(cfg):
         "area_ha": area_ha,
         "centroid_utm": {"e": round(cx, 2), "n": round(cy, 2)},
         "best_angle": best_angle,
+        "headland": {
+            "requested_m": round(hw_requested, 4),
+            "actual_m": round(headland_width, 4),
+            "rings": int(hw_rings),
+            "spacing_m": round(robot.getCovWidth(), 4),
+        },
         "strategy": {
             "type": strategy_type,
             "complex_detected": analysis["complex"],
@@ -609,6 +627,9 @@ def plan_field(cfg):
             "route_length_m": round(route_len, 1),
             "path_length_m": round(path_len, 1),
             "work_area_ha": round(work_cells_obj.area() / 10000.0, 3),
+            "headland_width_requested_m": round(hw_requested, 4),
+            "headland_width_m": round(headland_width, 4),
+            "headland_rings": int(hw_rings),
             # ---- 评价指标 ----
             "coverage_rate": round(plan_metrics["coverage_rate"], 4),
             "covered_area_ha": round(plan_metrics["covered_area_m2"] / 10000.0, 3),
@@ -638,6 +659,7 @@ BATCH_LOCK = threading.Lock()
 
 BATCH_CSV_COLUMNS = [
     "field_id", "category", "success", "error", "area_ha", "work_area_ha",
+    "headland_width_requested_m", "headland_width_m", "headland_rings",
     "best_angle", "strategy_type", "n_subregions",
     "coverage_rate", "overlap_rate", "nonwork_ratio", "path_length_index",
     "n_swaths", "n_turns", "turns_per_ha",
@@ -652,6 +674,9 @@ BATCH_CSV_LABELS = {
     "error": "错误信息",
     "area_ha": "地块面积(ha)",
     "work_area_ha": "作业区面积(ha)",
+    "headland_width_requested_m": "地头宽度请求(m)",
+    "headland_width_m": "地头宽度实际(m)",
+    "headland_rings": "地头圈数",
     "best_angle": "最佳作业角度(°)",
     "strategy_type": "规划策略",
     "n_subregions": "子区域数量",
@@ -678,16 +703,39 @@ BATCH_SUMMARY_KEYS = [
 ]
 
 
+def _parse_headland_width(form, robot_width):
+    """解析表单里的 headland_width(米), 并用统一换算函数得到圈数/实际宽度。"""
+    raw = form.get("headland_width")
+    try:
+        value = None if raw is None or str(raw).strip() == "" else float(raw)
+        if value is not None and value <= 0:
+            value = None
+    except (TypeError, ValueError):
+        value = None
+    # 网页端机器人幅宽固定为 车宽 × 3, 最小转弯半径固定 0.5 m
+    cov_width = robot_width * 3.0
+    try:
+        requested, rings, actual = resolve_headland_width(
+            value, cov_width, 0.5)
+    except ValueError:
+        value = None
+        requested, rings, actual = resolve_headland_width(
+            None, cov_width, 0.5)
+    return {
+        "headland_width": value,
+        "headland_width_requested_m": requested,
+        "headland_width_m": actual,
+        "headland_rings": rings,
+    }
+
+
 def _parse_plan_params(form):
     """从表单解析单地块/批量共用的规划参数。"""
     try:
         robot_width = max(0.5, float(form.get("robot_width", "2.0")))
     except (TypeError, ValueError):
         robot_width = 2.0
-    try:
-        headland = max(1, int(float(form.get("headland_multiplier", "3"))))
-    except (TypeError, ValueError):
-        headland = 3
+    headland_params = _parse_headland_width(form, robot_width)
     swath_angle_mode = (form.get("swath_angle_mode", "auto") or "auto").lower()
     if swath_angle_mode not in ("auto", "manual"):
         swath_angle_mode = "auto"
@@ -711,7 +759,7 @@ def _parse_plan_params(form):
 
     return {
         "robot_width": robot_width,
-        "headland_multiplier": headland,
+        **headland_params,
         "swath_angle_mode": swath_angle_mode,
         "swath_angle": swath_angle,
         "route_algorithm": route_algorithm,
@@ -756,7 +804,7 @@ def _invoke_worker(cfg, timeout=BATCH_FIELD_TIMEOUT):
         if crash:
             extra.append(crash[-800:])
         return (None,
-                "规划失败: Fields2Cover 内部崩溃(请减小地头宽度倍数或车宽后重试)",
+                "规划失败: Fields2Cover 内部崩溃(请减小地头宽度或车宽后重试)",
                 extra)
     if parsed is None:
         return None, "规划子进程返回了无法解析的结果", []
@@ -777,7 +825,7 @@ def _run_one_batch_field(fid, csv_path, category, params, batch_dir):
         "csv_path": str(csv_path),
         "fid": fid,
         "robot_width": params["robot_width"],
-        "headland_multiplier": params["headland_multiplier"],
+        "headland_width": params.get("headland_width"),
         "swath_angle_mode": params["swath_angle_mode"],
         "swath_angle": params["swath_angle"],
         "route_algorithm": params["route_algorithm"],
@@ -1049,6 +1097,10 @@ def _batch_csv_row(res):
         "error": res.get("error", "") or "",
         "area_ha": _round_or_none(res.get("area_ha"), 4),
         "work_area_ha": _round_or_none(st.get("work_area_ha"), 4),
+        "headland_width_requested_m": _round_or_none(
+            st.get("headland_width_requested_m"), 4),
+        "headland_width_m": _round_or_none(st.get("headland_width_m"), 4),
+        "headland_rings": st.get("headland_rings", ""),
         "best_angle": _round_or_none(res.get("best_angle"), 2),
         "strategy_type": strategy_map.get(strat.get("type", ""),
                                           strat.get("type", "") or ""),
@@ -1213,10 +1265,7 @@ def plan():
             robot_width = max(0.5, float(request.form.get("robot_width", "2.0")))
         except ValueError:
             robot_width = 2.0
-        try:
-            headland = max(1, int(float(request.form.get("headland_multiplier", "3"))))
-        except ValueError:
-            headland = 3
+        headland_params = _parse_headland_width(request.form, robot_width)
         swath_angle_mode = (request.form.get("swath_angle_mode", "auto") or "auto").lower()
         try:
             swath_angle = max(0.0, min(180.0, float(request.form.get("swath_angle", "0"))))
@@ -1239,7 +1288,7 @@ def plan():
             "csv_path": str(csv_path),
             "fid": fid,
             "robot_width": robot_width,
-            "headland_multiplier": headland,
+            "headland_width": headland_params["headland_width"],
             "swath_angle_mode": swath_angle_mode,
             "swath_angle": swath_angle,
             "route_algorithm": route_algorithm,
@@ -1271,9 +1320,9 @@ def plan():
             if crash:
                 log.append(crash[-800:])  # 截断, 只保留关键信息
             log.append("该地块与当前参数组合可能触发了 Fields2Cover C++ "
-                       "路由库的崩溃, 请尝试减小地头宽度倍数或降低车宽后再试。")
+                       "路由库的崩溃, 请尝试减小地头宽度或降低车宽后再试。")
             return jsonify({"success": False, "error": "规划失败: Fields2Cover "
-                           "内部崩溃(请减小地头宽度倍数或车宽后重试)",
+                           "内部崩溃(请减小地头宽度或车宽后重试)",
                             "log": log}), 400
 
         try:
@@ -1304,7 +1353,12 @@ def plan():
             "stats": result.get("stats", {}),
             "steps": result.get("steps", []),
             "robot_width": robot_width,
-            "headland_multiplier": headland,
+            "headland": result.get("headland", {}),
+            "headland_width": headland_params["headland_width"],
+            "headland_width_requested_m":
+                headland_params["headland_width_requested_m"],
+            "headland_width_m": headland_params["headland_width_m"],
+            "headland_rings": headland_params["headland_rings"],
             "log": log,
             "output_dir": str(RESULTS_DIR),
         })
@@ -1391,6 +1445,10 @@ def batch_start():
             "job_id": job_id,
             "total": len(items),
             "metrics_only": metrics_only,
+            "headland_width": params.get("headland_width"),
+            "headland_width_requested_m": params.get("headland_width_requested_m"),
+            "headland_width_m": params.get("headland_width_m"),
+            "headland_rings": params.get("headland_rings"),
             "output_dir": str(batch_dir),
             "output_subdir": batch_dir.name,
         })
